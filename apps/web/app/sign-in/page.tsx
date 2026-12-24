@@ -1,38 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { api } from "@/lib/client";
+import { Mark } from "@/components/Mark";
 
 export default function SignIn() {
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   return (
-    <main className="flex min-h-screen items-center justify-center p-4">
+    <main style={{ minHeight: "100dvh", display: "grid", placeItems: "center", padding: 16 }}>
       <form
-        className="panel w-full max-w-sm space-y-3 p-5"
+        className="form"
+        style={{ width: "100%", maxWidth: 320 }}
         onSubmit={async (e) => {
           e.preventDefault();
-          try {
-            await api("/api/session", { method: "POST", json: { token } });
-            window.location.href = "/";
-          } catch (err: any) {
-            setError(err.message);
-          }
+          const res = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }).catch(() => null);
+          if (res?.ok) window.location.href = "/";
+          else setError((await res?.json().catch(() => null))?.error ?? "The server does not answer.");
         }}
       >
-        <h1 className="text-lg font-semibold">CutPilot</h1>
-        <label className="block text-sm" htmlFor="token">
-          Access token
-        </label>
-        <input id="token" className="field" type="password" autoComplete="current-password" value={token} onChange={(e) => setToken(e.target.value)} autoFocus />
-        {error && (
-          <p role="alert" className="text-sm text-red-300">
-            {error}
-          </p>
-        )}
-        <button className="btn btn-primary" disabled={!token}>
-          Sign in
-        </button>
+        <h1 className="mark"><Mark /> CutPilot</h1>
+        <label>Access token<input className="field" type="password" autoComplete="current-password" value={token} onChange={(e) => setToken(e.target.value)} aria-invalid={!!error} autoFocus /></label>
+        {error && <p role="alert" className="bad small">{error}</p>}
+        <button className="btn go" disabled={!token}>Sign in</button>
       </form>
     </main>
   );

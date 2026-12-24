@@ -1,4 +1,4 @@
-import { getBudget, getDraft, getNodeRuns, getProject, listAssets, listEvents, listJobs, listProposals, listRenders, NODE_DESCRIPTIONS, workerAlive } from "@cutpilot/core";
+import { alreadyRendered, Aspect, getBudget, getDraft, getNodeRuns, getProject, listAssets, listEvents, listJobs, listProposals, listRenders, workerAlive } from "@cutpilot/core";
 import { fail, fileUrl, handle, ok } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -23,9 +23,9 @@ export async function GET(_req: Request, { params }: Ctx) {
       }
       return o;
     };
+    const draft = getDraft(id);
     return ok({
       project,
-      descriptions: NODE_DESCRIPTIONS,
       assets: listAssets(id).map((a) => ({
         ...a,
         url: fileUrl(a.path),
@@ -33,7 +33,8 @@ export async function GET(_req: Request, { params }: Ctx) {
       })),
       runs: { edit: withUrls(getNodeRuns(id, "edit")), generate: withUrls(getNodeRuns(id, "generate")) },
       jobs: listJobs(id, 20),
-      draft: getDraft(id),
+      draft,
+      current: Object.fromEntries(Aspect.options.map((aspect) => [aspect, draft ? (alreadyRendered(id, { ...draft.timeline, aspect })?.id ?? null) : null])),
       proposals: listProposals(id).filter((p) => p.status === "open"),
       budget: getBudget(id),
       worker: workerAlive(),

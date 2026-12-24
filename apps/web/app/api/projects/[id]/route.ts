@@ -10,6 +10,7 @@ const Body = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   brief: z.string().max(4000).optional(),
   mode: Mode.optional(),
+  budgetUsd: z.number().min(0).max(10_000).nullable().optional(),
   node: z
     .object({
       mode: Mode.optional(),
@@ -30,6 +31,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       const patch: ReturnType<Extract<Parameters<typeof updateProject>[1], Function>> = {};
       if (b.name) patch.name = b.name;
       if (b.brief !== undefined) patch.brief = b.brief;
+      if (b.budgetUsd !== undefined) patch.budgetUsd = b.budgetUsd;
       if (b.mode) patch.mode = b.mode;
       if (b.node) {
         const graphs = structuredClone(p.graphs);

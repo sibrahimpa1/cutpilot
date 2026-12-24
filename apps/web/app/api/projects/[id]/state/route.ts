@@ -1,4 +1,4 @@
-import { getNodeRuns, getProject, listAssets, listEvents, listJobs, listRenders, NODE_DESCRIPTIONS } from "@cutpilot/core";
+import { getBudget, getDraft, getNodeRuns, getProject, listAssets, listEvents, listJobs, listProposals, listRenders, NODE_DESCRIPTIONS, workerAlive } from "@cutpilot/core";
 import { fail, fileUrl, handle, ok } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +33,10 @@ export async function GET(_req: Request, { params }: Ctx) {
       })),
       runs: { edit: withUrls(getNodeRuns(id, "edit")), generate: withUrls(getNodeRuns(id, "generate")) },
       jobs: listJobs(id, 20),
+      draft: getDraft(id),
+      proposals: listProposals(id).filter((p) => p.status === "open"),
+      budget: getBudget(id),
+      worker: workerAlive(),
       renders: listRenders(id).map((r) => ({ ...r, url: fileUrl(r.path), thumbUrl: fileUrl(r.thumb) })),
       events: listEvents(id).slice(-300),
     });

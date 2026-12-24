@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { dataDir, loadEnv, UserError } from "@cutpilot/core";
+import { dataDir, loadEnv, StaleDraftError, UserError } from "@cutpilot/core";
 import { ZodError, type ZodType } from "zod";
 
 loadEnv();
@@ -58,6 +58,7 @@ export async function handle(fn: () => Promise<Response> | Response): Promise<Re
   try {
     return await fn();
   } catch (e: any) {
+    if (e instanceof StaleDraftError) return Response.json({ error: e.message, draft: e.draft }, { status: 409 });
     if (e instanceof UserError) return fail(e.message, e.status);
     if (e instanceof ZodError) {
       const i = e.issues[0];

@@ -9,19 +9,27 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  addProposal,
+  applyProposal,
+  checkFile,
+  checkTimeline,
   claimJob,
   createProject,
   describeTimeline,
   enqueueJob,
   executeJob,
+  findCleanup,
+  getDraft,
   getJob,
   getNodeRuns,
   getProject,
   importFile,
   listAssets,
   listProjects,
+  listProposals,
   listRenders,
   loadEnv,
+  moveInHistory,
   productionReport,
   resolveProviders,
   updateProject,
@@ -210,6 +218,81 @@ server.registerTool(
     const base = baseVersion != null ? listRenders(projectId).find((r) => r.version === baseVersion) : undefined;
     const job = enqueueJob(projectId, "revise", { ops, baseRenderId: base?.id });
     return json(jobResult(await waitForJob(job), projectId));
+  },
+);
+
+const draftOf = (projectId: string) => {
+  const d = getDraft(projectId);
+  if (!d) throw new Error("There is no edit yet. Run the workflow first.");
+  return d;
+};
+const draftSummary = (projectId: string, d = draftOf(projectId)) => ({
+  rev: d.rev,
+  steps: d.steps.map((s) => `${s.n === d.pos ? "> " : ""}${s.label}`),
+  notes: d.notes,
+  clips: d.timeline.clips.map((c, i) => ({ id: c.id, position: i + 1, in: c.in, out: c.out, says: c.words.map((w) => w.text).join(" ") })),
+});
+
+server.registerTool(
+  "suggest_changes",
+  {
+    title: "Suggest changes",
+    description:
+      "Plan a change to the working edit without making it. Returns separate items to accept or leave. Pass an instruction in plain words, or leave it out to look for filler words and long pauses.",
+    inputSchema: { projectId: z.string(), instruction: z.string().max(2000).optional() },
+  },
+  async ({ projectId, instruction }) => {
+    if (!instruction) {
+      const items = findCleanup(draftOf(projectId).timeline);
+      return items.length ? json(addProposal({ projectId, request: "Fillers and long pauses", planner: "rules", note: null, items })) : text("No filler words or long pauses.");
+    }
+    const j = await waitForJob(enqueueJob(projectId, "propose", { instruction }));
+    return j.status === "done" ? json(listProposals(projectId)[0]) : json({ status: j.status, error: j.error });
+  },
+);
+
+server.registerTool(
+  "accept_changes",
+  {
+    title: "Accept suggested changes",
+    description: "Apply a suggestion to the working edit as one undoable step. Only do this once the user has agreed to the items. Leave items out to accept all of them.",
+    inputSchema: { projectId: z.string(), suggestionId: z.string(), items: z.array(z.string()).optional() },
+  },
+  async ({ projectId, suggestionId, items }) => json(draftSummary(projectId, applyProposal(projectId, suggestionId, draftOf(projectId).rev, items))),
+);
+
+server.registerTool(
+  "undo",
+  { title: "Undo", description: "Step the working edit back by one change, or forward with redo.", inputSchema: { projectId: z.string(), redo: z.boolean().optional() } },
+  async ({ projectId, redo }) => json(draftSummary(projectId, moveInHistory(projectId, draftOf(projectId).rev, redo ? "redo" : "undo"))),
+);
+
+server.registerTool(
+  "check_edit",
+  {
+    title: "Check the edit",
+    description: "Problems in the working edit (cuts through words, jump cuts, caption and title timing) and in the latest rendered file (loudness, true peak, black or frozen picture, silence).",
+    inputSchema: { projectId: z.string() },
+  },
+  async ({ projectId }) => {
+    const latest = listRenders(projectId)[0];
+    return json({ edit: checkTimeline(draftOf(projectId).timeline), file: latest?.measurement ? { version: latest.version, ...latest.measurement, findings: checkFile(latest.measurement, latest.timeline) } : null });
+  },
+);
+
+server.registerTool(
+  "export",
+  {
+    title: "Export",
+    description: "Render the working edit in one or more formats. A format that was already rendered from the same edit is reused.",
+    inputSchema: { projectId: z.string(), formats: z.array(z.enum(["16:9", "9:16", "1:1"])).min(1) },
+  },
+  async ({ projectId, formats }) => {
+    const { timeline } = draftOf(projectId);
+    const jobs = [...new Set(formats)].map((aspect) => enqueueJob(projectId, "render", { timeline, aspect }));
+    const done: Job[] = [];
+    for (const j of jobs) done.push(await waitForJob(j));
+    return json({ jobs: done.map((j) => ({ status: j.status, message: j.message, error: j.error })), versions: projectSummary(projectId).versions.slice(0, formats.length) });
   },
 );
 

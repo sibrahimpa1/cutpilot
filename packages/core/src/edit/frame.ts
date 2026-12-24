@@ -16,7 +16,8 @@ export function shiftCrop(kf: CropKeyframe[] | undefined, delta: number, duratio
   if (!kf?.length) return undefined;
   const at = (t: number) => ({ t, cx: Number(cropAt(kf, t + delta).toFixed(4)) });
   const inside = kf.map((k) => ({ ...k, t: Number((k.t - delta).toFixed(3)) })).filter((k) => k.t > 0.001 && k.t < duration);
-  return [at(0), ...inside];
+  // With a point at the end too, or a pan still under way there would stop at the last point inside.
+  return [at(0), ...inside, at(Number(duration.toFixed(3)))];
 }
 
 /** Horizontal centre of the frame at a clip-local time. */

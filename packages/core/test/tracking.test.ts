@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { centroid, columnEnergy, simplify, smoothPath, TRACK_H, TRACK_W } from "../src/media/tracking";
 import { cropCenterExpr } from "../src/media/render";
+import { cropAt, shiftCrop } from "../src/edit/frame";
 
 function frameWithBlock(x: number): Uint8Array {
   const f = new Uint8Array(TRACK_W * TRACK_H).fill(40);
@@ -39,6 +40,19 @@ describe("subject tracking", () => {
   it("drops redundant keyframes", () => {
     const kf = [0, 1, 2, 3, 4].map((t) => ({ t, cx: 0.1 * t }));
     expect(simplify(kf)).toEqual([kf[0], kf[4]]);
+  });
+
+  it("keeps a slow drift, however small each step is", () => {
+    const kf = Array.from({ length: 160 }, (_, i) => ({ t: i / 4, cx: 0.5 + 0.3 * Math.sin((2 * Math.PI * i) / 4 / 38) }));
+    const few = simplify(kf);
+    expect(few.length).toBeLessThan(30);
+    for (const k of kf) expect(Math.abs(cropAt(few, k.t) - k.cx)).toBeLessThan(0.011);
+  });
+
+  it("keeps a pan going to the end of a shorter clip", () => {
+    const pan = [{ t: 0, cx: 0.2 }, { t: 10, cx: 0.8 }];
+    const part = shiftCrop(pan, 2, 5);
+    for (const t of [0, 2.5, 5]) expect(cropAt(part, t)).toBeCloseTo(cropAt(pan, t + 2), 3);
   });
 
   it("builds a piecewise-linear crop expression", () => {

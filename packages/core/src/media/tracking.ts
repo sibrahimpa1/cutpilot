@@ -63,16 +63,14 @@ export function smoothPath(points: { t: number; cx: number | null }[], opts = { 
   return out;
 }
 
-/** Drop keyframes that a straight line between their neighbours already explains. */
+/** Drop keyframes that a straight line between the ones kept already explains. No dropped one is further off than the tolerance. */
 export function simplify(kf: CropKeyframe[], tolerance = 0.01): CropKeyframe[] {
   if (kf.length <= 2) return kf;
   const out = [kf[0]];
-  for (let i = 1; i < kf.length - 1; i++) {
-    const a = out[out.length - 1];
-    const b = kf[i + 1];
-    const m = kf[i];
-    const expected = a.cx + ((b.cx - a.cx) * (m.t - a.t)) / Math.max(1e-6, b.t - a.t);
-    if (Math.abs(expected - m.cx) > tolerance) out.push(m);
+  for (let from = 0, i = 2; i < kf.length; i++) {
+    const [a, b] = [kf[from], kf[i]];
+    const off = (m: CropKeyframe) => Math.abs(a.cx + ((b.cx - a.cx) * (m.t - a.t)) / Math.max(1e-6, b.t - a.t) - m.cx);
+    if (kf.slice(from + 1, i).some((m) => off(m) > tolerance)) out.push(kf[(from = i - 1)]);
   }
   out.push(kf[kf.length - 1]);
   return out;

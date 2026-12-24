@@ -111,7 +111,7 @@ function Version({ r, d, onOpen, onMeasure }: { r: RenderView; d: DraftApi; onOp
       </div>
       {m?.lufs != null && <Loudness lufs={m.lufs} target={r.timeline.loudness} />}
       <div className="row wrap">
-        {m ? <button className={`badge ${bad ? "warn" : "good"}`} style={{ minHeight: 28 }} aria-expanded={open} onClick={() => setOpen(!open)}>{bad ? `${bad} to check` : "Checks passed"}</button> : <button className="btn sm" onClick={onMeasure}><Gauge size={15} aria-hidden />Check file</button>}
+        {m ? <button className={`badge ${bad ? "warn" : "good"}`} style={{ minHeight: 28, minWidth: 112, justifyContent: "center" }} aria-expanded={open} onClick={() => setOpen(!open)}>{bad ? `${bad} to check` : "Checks passed"}</button> : <button className="btn sm" onClick={onMeasure}><Gauge size={15} aria-hidden />Check file</button>}
         <button className="btn sm" onClick={onOpen}>Edit from here</button>
         <a className="btn sm" href={`${r.url}${dl}`} download><Download size={15} aria-hidden />Download{DEMO && " sample"}</a>
       </div>

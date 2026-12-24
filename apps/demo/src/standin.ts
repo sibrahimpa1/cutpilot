@@ -1,6 +1,6 @@
 import type { Budget, Draft, Estimate, Job, Proposal } from "@cutpilot/core";
 import {
-  applyOps, bindPlan, describeOp, findCleanup, itemStates, prepareTimeline, RevisionOp, shiftCrop, Timeline, type Aspect, type CropKeyframe, type EditContext, type Word,
+  applyOps, bindPlan, CLEANUP, describeOp, findCleanup, itemStates, prepareTimeline, RevisionOp, samePlan, shiftCrop, Timeline, type Aspect, type CropKeyframe, type EditContext, type Word,
 } from "@cutpilot/core/edit";
 import { heuristicRevision } from "@cutpilot/core/rules";
 import type { ProjectState } from "../../web/lib/types";
@@ -150,10 +150,10 @@ export function createStandIn(snap: Snapshot, store: Store, base = "/") {
     const plan = heuristicRevision(text, t);
     const { items, notes } = bindPlan(t, plan.ops, context(p));
     if (items.length) {
-      propose(s, projectId, text, notes.join(" ") || null, items);
+      propose(s, projectId, text, [...(plan.missed ?? []), ...notes].join(" ") || null, items);
       log(s, projectId, { actor: "ai", tool: "heuristic", action: "Suggested changes", detail: items.map((i) => i.label).join("; "), durationMs: Date.now() - at });
       job.message = `${items.length} change${items.length === 1 ? "" : "s"} to review`;
-    } else Object.assign(job, { status: "error", message: "Failed", error: notes[0] ?? plan.explanation ?? "Nothing to change." });
+    } else Object.assign(job, { status: "error", message: "Failed", error: notes[0] || plan.missed?.join(" ") || plan.explanation || "Nothing to change." });
     s.ask = job;
     return job;
   }
@@ -232,7 +232,11 @@ export function createStandIn(snap: Snapshot, store: Store, base = "/") {
     if (method === "POST" && tail === "proposals" && pid) return write(answer(p, s, pid, b));
     if (method === "POST" && tail === "proposals" && b.find === "cleanup") {
       const items = findCleanup(draftOf(s).timeline);
-      return items.length ? write({ proposal: propose(s, id, "Fillers and long pauses", null, items) }, 201) : ok({ proposal: null });
+      const open = s.proposals.slice(0, 20).filter((x) => x.status === "open" && x.request === CLEANUP);
+      const known = items.length ? open.find((x) => !x.applied.length && samePlan(x.items, items)) : undefined;
+      for (const x of open) if (x !== known) x.status = "dismissed";
+      const proposal = known ?? (items.length ? propose(s, id, CLEANUP, null, items) : null);
+      return write({ proposal }, proposal ? 201 : 200);
     }
     if (method === "POST" && tail === "proposals") return write({ job: ask(p, s, String(b.instruction ?? "")) }, 202);
     throw new Refusal("The demo has no server for this.", 501);

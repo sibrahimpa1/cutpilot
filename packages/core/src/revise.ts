@@ -2,7 +2,7 @@ import { anchorTime, clipAt, isPieceOf, sourceKey } from "./edit/anchors";
 import { shiftCrop } from "./edit/frame";
 import { clipDuration, timelineDuration, type Clip, type RevisionOp, type Timeline, type Title, type Word } from "./types";
 
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, "");
 export const MIN_CLIP = 0.3;
 
 export type ApplyResult = { timeline: Timeline; notes: string[]; needsReframe: boolean };
@@ -23,11 +23,12 @@ function wordsIn(c: Clip, start: number, end: number) {
   return (c.words ?? []).filter((w) => w.end > start && w.start < end);
 }
 
-/** Cut [a, b] (source time) out of a clip: returns 0, 1 or 2 clips. */
+/** Cut [a, b] (source time) out of a clip: returns 0, 1 or 2 clips. A sliver goes too, unless a whole word is in it. */
 export function cutRange(c: Clip, a: number, b: number): Clip[] {
   const out: Clip[] = [];
-  if (a - c.in >= MIN_CLIP) out.push({ ...c, id: `${c.id}a`, out: a, words: wordsIn(c, c.in, a) });
-  if (c.out - b >= MIN_CLIP) out.push({ ...c, id: `${c.id}b`, in: b, words: wordsIn(c, b, c.out), crop: shiftCrop(c.crop, b - c.in, c.out - b) });
+  const worth = (from: number, to: number) => to - from >= MIN_CLIP || (to - from >= 0.1 && (c.words ?? []).some((w) => w.start >= from - 0.001 && w.end <= to + 0.001));
+  if (worth(c.in, a)) out.push({ ...c, id: `${c.id}a`, out: a, words: wordsIn(c, c.in, a) });
+  if (worth(b, c.out)) out.push({ ...c, id: `${c.id}b`, in: b, words: wordsIn(c, b, c.out), crop: shiftCrop(c.crop, b - c.in, c.out - b) });
   return out;
 }
 
@@ -81,7 +82,7 @@ function settleTitles(t: Timeline, anchors: Map<Title, Anchor>) {
 }
 
 /** Two neighbours that are one uninterrupted stretch of the same recording become one clip again. */
-function joinAt(t: Timeline, i: number) {
+function joinAt(t: Timeline, i: number, anchors: Map<Title, Anchor>) {
   const [a, b] = [t.clips[i], t.clips[i + 1]];
   if (!a || !b || a.kind !== "video" || b.kind !== "video" || sourceKey(a) !== sourceKey(b) || Math.abs(a.out - b.in) > 0.02) return;
   if ((a.gain ?? 1) !== (b.gain ?? 1) || (a.zoom ?? 1) !== (b.zoom ?? 1) || a.cx !== b.cx || a.audioSrc !== b.audioSrc) return;
@@ -91,6 +92,10 @@ function joinAt(t: Timeline, i: number) {
   const id = a.id.startsWith("n") && !b.id.startsWith("n") ? b.id : a.id;
   const joined: Clip = { ...a, id, out: b.out, words: [...a.words, ...b.words.filter((w) => !a.words.some((x) => x.start === w.start))] };
   if (crop.length) joined.crop = crop;
+  // Whatever was tied to the half that gives up its id moves along.
+  const gone = id === a.id ? b : a;
+  for (const x of [...anchors.values(), ...(t.cutaways ?? [])])
+    if (x && isPieceOf(gone.id, x.clip) && !isPieceOf(id, x.clip) && x.at >= gone.in - 0.001 && x.at < gone.out) x.clip = id;
   t.clips.splice(i, 2, joined);
 }
 
@@ -234,8 +239,8 @@ export function applyOps(input: Timeline, ops: RevisionOp[], ctx: EditContext = 
           out: to,
           words: wordsBetween(a.words ?? [], from, to),
         });
-        joinAt(t, at);
-        joinAt(t, at - 1);
+        joinAt(t, at, anchors);
+        joinAt(t, at - 1, anchors);
         if (t.aspect !== "16:9" && a.kind === "video") needsReframe = true;
         break;
       }
@@ -286,17 +291,13 @@ export function applyOps(input: Timeline, ops: RevisionOp[], ctx: EditContext = 
           notes.push(`remove_phrase: "${op.text}" isn't spoken in the current edit.`);
           break;
         }
-        const before = t.clips.slice();
-        // Work back to front so indexes stay valid.
-        for (const h of hits.sort((a, b) => b.clip - a.clip || b.start - a.start)) {
-          const c = t.clips[h.clip];
-          const r = phraseRange(c, h.start, h.end);
-          t.clips.splice(h.clip, 1, ...cutRange(c, r.from, r.to));
-        }
-        if (!t.clips.length) {
-          notes.push("remove_phrase would remove everything, so nothing was cut.");
-          t.clips = before;
-        }
+        const left = t.clips.flatMap((c, i) => {
+          // Ranges are read off the whole clip and cut back to front from whichever piece still holds them.
+          const ranges = hits.filter((h) => h.clip === i).map((h) => phraseRange(c, h.start, h.end));
+          return ranges.reverse().reduce((pieces, r) => pieces.flatMap((p) => (r.to <= p.in + 0.001 || r.from >= p.out - 0.001 ? [p] : cutRange(p, Math.max(p.in, r.from), Math.min(p.out, r.to)))), [c]);
+        });
+        if (left.length) t.clips = left;
+        else notes.push("remove_phrase would remove everything, so nothing was cut.");
         break;
       }
       case "set_aspect":
@@ -308,6 +309,9 @@ export function applyOps(input: Timeline, ops: RevisionOp[], ctx: EditContext = 
         break;
       case "replace_caption_text":
         t.captions.replacements = [...t.captions.replacements.filter((r) => norm(r.find) !== norm(op.find)), { find: op.find, replace: op.replace }];
+        break;
+      case "remove_caption_fix":
+        t.captions.replacements = t.captions.replacements.filter((r) => norm(r.find) !== norm(op.find));
         break;
       case "set_caption_style":
         t.captions.style = op.style;
@@ -422,6 +426,8 @@ export function describeOp(op: RevisionOp): string {
       return `Reformatted to ${op.aspect}`;
     case "replace_caption_text":
       return `Caption fix: "${op.find}" → "${op.replace}"`;
+    case "remove_caption_fix":
+      return `Removed the caption fix for "${op.find}"`;
     case "set_caption_style":
       return `Captions: ${op.style}`;
     case "set_title":

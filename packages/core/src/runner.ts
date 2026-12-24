@@ -120,8 +120,8 @@ export async function propose(projectId: string, instruction: string, providers:
   const started = Date.now();
   const plan = await providers.llm.planRevision({ instruction: text, timeline: draft.timeline, brief: project.brief });
   const { items, notes } = bindPlan(draft.timeline, plan.ops, editContext(projectId));
-  if (!items.length) throw new Error(notes[0] ?? plan.explanation ?? "Nothing to change.");
-  const p = addProposal({ projectId, request: text, planner: providers.llm.id === "heuristic" ? "rules" : providers.llm.id, note: notes.join(" ") || null, items, jobId });
+  if (!items.length) throw new Error(notes[0] || plan.missed?.join(" ") || plan.explanation || "Nothing to change.");
+  const p = addProposal({ projectId, request: text, planner: providers.llm.id === "heuristic" ? "rules" : providers.llm.id, note: [...(plan.missed ?? []), ...notes].join(" ") || null, items, jobId });
   logEvent({ projectId, actor: "ai", tool: providers.llm.id, action: "Suggested changes", detail: items.map((i) => i.label).join("; "), durationMs: Date.now() - started });
   return p;
 }
@@ -161,7 +161,7 @@ export async function revise(projectId: string, payload: RevisePayload, provider
     });
     if (!ops.length) throw new Error(plan.explanation || "Nothing to change.");
   }
-  const result = applyOps(base.timeline, ops);
+  const result = applyOps(base.timeline, ops, editContext(projectId));
   for (const n of result.notes) logEvent({ projectId, actor: "system", tool: "Editor", action: "Note", detail: n, durationMs: null });
   let timeline = result.timeline;
   if (result.needsReframe) {

@@ -14,7 +14,9 @@ const IMAGE = /\.(png|jpe?g|webp)$/i;
 const MAX_SIDE = 8192;
 
 export function safeName(name: string) {
-  const base = path.basename(name).replace(/[^\w.\- ]+/g, "_").slice(-120).replace(/^[.\- ]+/, "");
+  let base = path.basename(name.normalize("NFC")).replace(/[^\p{L}\p{M}\p{N}_.\- ]+/gu, "_").slice(-120).replace(/^[.\- ]+/, "");
+  // File systems count bytes, and most scripts take more than one a letter.
+  while (Buffer.byteLength(base) > 200) base = [...base].slice(1).join("");
   return base || "upload";
 }
 

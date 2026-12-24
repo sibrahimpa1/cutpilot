@@ -66,6 +66,14 @@ export function Timeline(props: {
   const { playhead, selection, ctx } = props;
   const [zoom, setZoom] = useState<number | null>(null);
   const [snapOn, setSnapOn] = useState(true);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "n" || e.repeat || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, select")) return;
+      setSnapOn((on) => !on);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   const [ops, setOps] = useState<RevisionOp[] | null>(null);
   const [mark, setMark] = useState<{ snap?: number; drop?: number } | null>(null);
   const [width, setWidth] = useState(900);

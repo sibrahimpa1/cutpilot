@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db, getProject, getRender, listAssets, listRenders, logEvent, touchProject, transaction, type EventActor } from "./db";
 import { prepareTimeline } from "./edit/anchors";
-import { itemStates, type PlanItem } from "./edit/plan";
+import { CLEANUP, findCleanup, itemStates, samePlan, type PlanItem } from "./edit/plan";
 import { UserError } from "./errors";
 import { applyOps, describeOp, type EditContext } from "./revise";
 import { Timeline, type RevisionOp } from "./types";
@@ -177,6 +177,19 @@ export function addProposal(p: { projectId: string; request: string; planner: st
   });
 }
 
+/** Suggest what a clean-up would cut. Asking again gives the same open suggestion, or a new one in its place if the edit changed. */
+export function proposeCleanup(projectId: string): Proposal | null {
+  return transaction(() => {
+    const d = getDraft(projectId);
+    if (!d) throw new UserError("There is no edit yet. Run the workflow first.", 409);
+    const items = findCleanup(d.timeline);
+    const open = listProposals(projectId).filter((p) => p.status === "open" && p.request === CLEANUP);
+    const known = items.length ? open.find((p) => !p.applied.length && samePlan(p.items, items)) : undefined;
+    for (const p of open) if (p !== known) dismissProposal(projectId, p.id);
+    return known ?? (items.length ? addProposal({ projectId, request: CLEANUP, planner: "rules", note: null, items }) : null);
+  });
+}
+
 export function getProposal(projectId: string, id: string): Proposal | null {
   const r = db().prepare(`SELECT * FROM proposals WHERE id=? AND project_id=?`).get(id, projectId);
   return r ? toProposal(r) : null;
@@ -187,7 +200,7 @@ export function listProposals(projectId: string, limit = 20): Proposal[] {
 }
 
 /** Accept some or all items of a proposal as one step. Items that no longer apply are refused, not skipped silently. */
-export function applyProposal(projectId: string, id: string, rev: number, itemIds?: string[]): Draft {
+export function applyProposal(projectId: string, id: string, rev: number, itemIds?: string[], actor: EventActor = "user"): Draft {
   return transaction(() => {
     const p = getProposal(projectId, id);
     if (!p) throw new UserError("Suggestion not found", 404);
@@ -202,7 +215,7 @@ export function applyProposal(projectId: string, id: string, rev: number, itemId
       if (s.state === "gone") throw new UserError(`"${chosen[k].label}" no longer applies: ${s.message}`, 409);
     });
     const label = chosen.length === 1 ? chosen[0].label : `${p.request.slice(0, 80)} (${chosen.length} changes)`;
-    const next = editDraft(projectId, rev, chosen.flatMap((i) => i.ops), label);
+    const next = editDraft(projectId, rev, chosen.flatMap((i) => i.ops), label, actor);
     const applied = [...p.applied, ...chosen.map((i) => i.id)];
     db().prepare(`UPDATE proposals SET applied=?, status=? WHERE id=?`).run(JSON.stringify(applied), applied.length === p.items.length ? "applied" : "open", id);
     return next;

@@ -3,7 +3,7 @@
 import { Captions, Check, Clapperboard, Crop, FileText, Film, Image as ImageIcon, Layers, Lightbulb, Mic, Music, Play, SlidersHorizontal, Sparkles, Workflow, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Budget, Estimate, GraphNode, NodeRun } from "@cutpilot/core";
-import { clipDuration, type Mode, type Timeline } from "@cutpilot/core/edit";
+import { clipDuration, clipStarts, type Mode, type Timeline } from "@cutpilot/core/edit";
 import { api, DEMO, fileUrl, fmtDur, post, tc, thumbUrl, usd } from "@/lib/client";
 import type { ProjectState } from "@/lib/types";
 import { Dropzone } from "./Dock";
@@ -190,19 +190,17 @@ function Cost({ state, patch }: { state: ProjectState; patch: (o: object) => voi
 }
 
 function Clips({ t }: { t: Timeline }) {
-  let at = 0;
+  const starts = clipStarts(t);
   return (
     <>
       <p className="dim" style={{ marginBottom: 8 }}>{t.clips.length} clips, {t.aspect}, {{ karaoke: "captions word by word", block: "subtitles", off: "no captions" }[t.captions.style]}</p>
       <ol className="list">
-        {t.clips.map((c) => {
-          const start = at;
-          at += clipDuration(c);
+        {t.clips.map((c, i) => {
           return (
             <li key={c.id}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="still" alt="" src={c.kind === "video" ? thumbUrl(c.src, c.in + 0.2) : fileUrl(c.src)} />
-              <span className="grow small"><span className="meta num" style={{ display: "block" }}>{tc(start)}, {fmtDur(clipDuration(c))}</span>{c.words.map((w) => w.text).join(" ") || c.reason}</span>
+              <span className="grow small"><span className="meta num" style={{ display: "block" }}>{tc(starts[i])}, {fmtDur(clipDuration(c))}</span>{c.words.map((w) => w.text).join(" ") || c.reason}</span>
             </li>
           );
         })}

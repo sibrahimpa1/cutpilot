@@ -9,6 +9,7 @@ import { writeOverlayTrack } from "./overlays";
 export type SourceInfo = { width: number; height: number; hasAudio: boolean };
 
 const r3 = (n: number) => Number(n.toFixed(3));
+const r6 = (n: number) => Number(n.toFixed(6));
 
 /** Piecewise-linear centre-x expression for FFmpeg's crop filter (t = clip-local seconds). */
 export function cropCenterExpr(kf: CropKeyframe[]): string {
@@ -29,13 +30,11 @@ export function cropCenterExpr(kf: CropKeyframe[]): string {
 export const PUNCH_IN_Y = 0.35;
 
 /** Video filter chain that turns one source clip into a W×H, 30 fps, yuv420p stream. */
-export function clipVideoFilter(c: Clip, src: SourceInfo | null, W: number, H: number, fps: number): string {
-  const D = r3(clipDuration(c));
+export function clipVideoFilter(c: Clip, src: SourceInfo | null, W: number, H: number, fps: number, F = Math.max(1, Math.round(clipDuration(c) * fps))): string {
   const zoom = c.zoom && c.zoom > 1 ? `crop=w=iw/${r3(c.zoom)}:h=ih/${r3(c.zoom)}:x=(iw-ow)/2:y=(ih-oh)*${PUNCH_IN_Y},scale=${W}:${H},` : "";
-  const tail = `${zoom}setsar=1,format=yuv420p,fps=${fps},tpad=stop_mode=clone:stop_duration=1,trim=duration=${D},setpts=PTS-STARTPTS,settb=AVTB`;
+  const tail = `${zoom}setsar=1,format=yuv420p,fps=${fps},tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${F},setpts=PTS-STARTPTS,settb=AVTB`;
   if (c.kind === "image") {
     if (c.kenBurns) {
-      const F = Math.max(1, Math.round(clipDuration(c) * fps));
       const SW = Math.round(W * 1.5);
       const SH = Math.round(H * 1.5);
       return `scale=${SW}:${SH}:force_original_aspect_ratio=increase,crop=${SW}:${SH},zoompan=z='1+0.12*on/${F}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${F}:s=${W}x${H}:fps=${fps},${tail}`;
@@ -80,8 +79,16 @@ export function buildRenderPlan(
   let input = 0;
   const pairs: string[] = [];
 
+  // Cuts fall between frames, and FFmpeg can only cut on one. Every clip runs from the frame nearest its start
+  // to the frame nearest its end, so rounding never adds up and captions stay with the picture.
+  const starts = clipStarts(t);
+  const frame = (x: number) => Math.round(x * fps);
+  const first = starts.map(frame);
+  const last = t.clips.map((c, i) => Math.max(first[i] + 1, frame(starts[i] + clipDuration(c))));
+
   t.clips.forEach((c, i) => {
-    const D = r3(clipDuration(c));
+    const F = last[i] - first[i];
+    const D = r6(F / fps);
     const src = sources[c.src] ?? null;
     // Video input
     const vIdx = input++;
@@ -93,7 +100,7 @@ export function buildRenderPlan(
     } else {
       args.push("-ss", String(r3(c.in)), "-t", String(D), "-i", c.src);
     }
-    filters.push(`[${vIdx}:v]${clipVideoFilter(c, src, W, H, fps).replace(/\[(bgsrc|fgsrc|bg|fg)\]/g, `[$1${i}]`)}[v${i}]`);
+    filters.push(`[${vIdx}:v]${clipVideoFilter(c, src, W, H, fps, F).replace(/\[(bgsrc|fgsrc|bg|fg)\]/g, `[$1${i}]`)}[v${i}]`);
 
     // Audio for this clip: a voiceover (optionally over the clip's own sound), its own track, or silence.
     const norm = `aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo`;
@@ -125,15 +132,14 @@ export function buildRenderPlan(
   const overlaps = joinOverlaps(t);
   if (overlaps.some((o) => o > 0)) {
     // Join one clip at a time: a crossfade where there is an overlap, a plain cut where there is none.
-    const starts = clipStarts(t);
     let pv = "v0";
     let pa = "a0";
     for (let i = 1; i < t.clips.length; i++) {
       const nv = i === t.clips.length - 1 ? "cv" : `xv${i}`;
       const na = i === t.clips.length - 1 ? "ca" : `xa${i}`;
-      const o = r3(overlaps[i]);
+      const o = overlaps[i] > 0 ? r6((last[i - 1] - first[i]) / fps) : 0;
       if (o > 0) {
-        filters.push(`[${pv}][v${i}]xfade=transition=fade:duration=${o}:offset=${r3(starts[i])}[${nv}]`);
+        filters.push(`[${pv}][v${i}]xfade=transition=fade:duration=${o}:offset=${r6(first[i] / fps)}[${nv}]`);
         filters.push(`[${pa}][a${i}]acrossfade=d=${o}:c1=tri:c2=tri[${na}]`);
       } else {
         filters.push(`[${pv}][${pa}][v${i}][a${i}]concat=n=2:v=1:a=1[j${i}][${na}]`, `[j${i}]fps=${fps},settb=AVTB[${nv}]`);

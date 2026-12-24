@@ -2,7 +2,7 @@
 
 import { Scan } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { checkTimeline, clipAt, clipStarts, placeCutaways, timelineDuration, type RevisionOp, type Timeline as Edit } from "@cutpilot/core/edit";
+import { applyOps, checkTimeline, clipAt, clipStarts, placeCutaways, timelineDuration, titleSpot, type RevisionOp, type Timeline as Edit } from "@cutpilot/core/edit";
 import { post } from "@/lib/client";
 import { Playhead } from "@/lib/playhead";
 import type { ProjectState } from "@/lib/types";
@@ -43,6 +43,12 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
     const op: RevisionOp | null =
       selection.kind === "clip" ? { op: "delete_clips", ids: [selection.id] } : selection.kind === "title" ? { op: "remove_title", id: selection.id } : selection.kind === "cutaway" ? { op: "remove_cutaway", id: selection.id } : null;
     if (op) d.edit([op], selection.kind === "clip" ? `Removed clip ${base.clips.findIndex((c) => c.id === selection.id) + 1}` : undefined);
+  };
+  const addTitle = () => {
+    const op: RevisionOp = { op: "add_title", text: "New title", ...titleSpot(base, playhead.time), position: "top" };
+    const made = applyOps(base, [op], d.ctx).timeline.titles.find((x) => !base.titles.some((y) => y.id === x.id));
+    d.edit([op]);
+    if (made?.id) setSelection({ kind: "title", id: made.id });
   };
   /** Move the selection one place (clips) or a tenth of a second (titles, cutaways). */
   const nudge = (dir: 1 | -1) => {
@@ -129,7 +135,7 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
       {label}{n ? <span className="n">{n}</span> : null}
     </button>
   );
-  const inspector = <Inspector state={state} d={d} selection={selection} onSelect={setSelection} onSplit={split} onRemove={remove} />;
+  const inspector = <Inspector state={state} d={d} selection={selection} onSelect={setSelection} onSplit={split} onRemove={remove} onTitle={addTitle} />;
   return (
     <div className="cutroom">
       <section className="card dock" aria-label="Edit panels">

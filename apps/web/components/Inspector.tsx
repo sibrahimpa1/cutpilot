@@ -1,6 +1,6 @@
 "use client";
 
-import { Scissors, Trash2, Type } from "lucide-react";
+import { Scissors, Trash2, Type, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ASPECT_SIZE, clipDuration, frameCentre, placeCutaways, type CaptionStyle, type RevisionOp } from "@cutpilot/core/edit";
 import { tc } from "@/lib/client";
@@ -37,7 +37,7 @@ const Pick = <T extends string>({ label, value, options, onChange }: { label: st
   </label>
 );
 
-export function Inspector({ state, d, selection, onSelect, onSplit, onRemove }: { state: ProjectState; d: DraftApi; selection: Selection; onSelect: (s: Selection) => void; onSplit: () => void; onRemove: () => void }) {
+export function Inspector({ state, d, selection, onSelect, onSplit, onRemove, onTitle }: { state: ProjectState; d: DraftApi; selection: Selection; onSelect: (s: Selection) => void; onSplit: () => void; onRemove: () => void; onTitle: () => void }) {
   const t = d.timeline;
   const edit = (op: RevisionOp, label?: string) => d.edit([op], label);
   const back = <button className="btn sm push" onClick={() => onSelect(null)}>Whole edit</button>;
@@ -105,10 +105,10 @@ export function Inspector({ state, d, selection, onSelect, onSplit, onRemove }: 
           <button className="btn" onClick={() => edit({ op: "remove_music" })}>Remove music</button>
         </>
       )}
-      <button className="btn" onClick={() => { edit({ op: "add_title", text: "New title", start: 0, end: 3, position: "top" }); }}><Type size={16} aria-hidden />Add title</button>
+      <button className="btn" onClick={onTitle}><Type size={16} aria-hidden />Add title</button>
       {t.captions.replacements.length > 0 && (
         <div className="set">Caption fixes
-          <ul className="list" style={{ color: "var(--ink)" }}>{t.captions.replacements.map((r) => <li key={r.find} style={{ padding: "4px 0" }}><span className="cut">{r.find} → {r.replace || "(hidden)"}</span></li>)}</ul>
+          <ul className="list" style={{ color: "var(--ink)" }}>{t.captions.replacements.map((r) => <li key={r.find} style={{ padding: "4px 0" }}><span className="cut grow">{r.find} → {r.replace || "(hidden)"}</span><button className="btn sm bare icon" aria-label={`Remove the caption fix for ${r.find}`} onClick={() => edit({ op: "remove_caption_fix", find: r.find })}><X size={16} aria-hidden /></button></li>)}</ul>
         </div>
       )}
     </div>

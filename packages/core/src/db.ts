@@ -568,10 +568,14 @@ export function updateJob(id: string, patch: Partial<Pick<Job, "status" | "progr
 
 /** Put a failed or cancelled job back in the queue as a new job. */
 export function retryJob(id: string): Job {
-  const j = getJob(id);
-  if (!j) throw new UserError("Job not found", 404);
-  if (j.status !== "error" && j.status !== "cancelled") throw new UserError("Only a failed or cancelled job can be retried.", 409);
-  return enqueueJob(j.projectId, j.type, j.payload);
+  return transaction(() => {
+    const j = getJob(id);
+    if (!j) throw new UserError("Job not found", 404);
+    if (j.status !== "error" && j.status !== "cancelled") throw new UserError("Only a failed or cancelled job can be retried.", 409);
+    // A second click finds the retry that is already waiting.
+    const same = db().prepare(`SELECT id FROM jobs WHERE project_id=? AND type=? AND payload=? AND status IN ('queued','running')`).get(j.projectId, j.type, JSON.stringify(j.payload ?? {})) as { id: string } | undefined;
+    return same ? getJob(same.id)! : enqueueJob(j.projectId, j.type, j.payload);
+  });
 }
 
 export function requestCancel(id: string): boolean {

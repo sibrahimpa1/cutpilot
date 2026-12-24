@@ -17,7 +17,7 @@ const FORMATS: [Aspect, string][] = [["16:9", "Landscape"], ["9:16", "Vertical"]
 export function ExportView({ state, d, say, refresh, onOpen }: { state: ProjectState; d: DraftApi; say: (m: string) => void; refresh: () => void; onOpen: (id: string) => void }) {
   const [want, setWant] = useState<Aspect[]>([d.timeline.aspect]);
   const id = state.project.id;
-  const jobs = state.jobs.filter((j) => j.type === "render" && (j.status === "queued" || j.status === "running" || (j.status === "error" && j.id === state.jobs.find((x) => x.type === "render")?.id)));
+  const jobs = state.jobs.filter((j) => j.type === "render" && (j.status === "queued" || j.status === "running" || (j.status === "error" && !state.current[j.payload.aspect as Aspect] && j.id === state.jobs.find((x) => x.type === "render" && x.payload.aspect === j.payload.aspect)?.id)));
   const act = (url: string, body = {}) => post(url, body).then(refresh, (e) => say(e.message));
   const making = (a: Aspect) => jobs.find((j) => j.payload.aspect === a && j.status !== "error");
   const todo = want.filter((a) => !state.current[a] && !making(a));

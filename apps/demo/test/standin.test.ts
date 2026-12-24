@@ -157,6 +157,7 @@ describe("the demo answers like the server", () => {
   it("finds fillers and pauses, and handles a suggestion once", async () => {
     const { body } = await both("POST", "/proposals", () => ({ find: "cleanup" }));
     expect(body.proposal.items.length).toBeGreaterThan(0);
+    await both("POST", "/proposals", () => ({ find: "cleanup" })); // pressed twice: still one suggestion
     await both("POST", (g) => `/proposals/${g((s) => s.proposals[0].id)}`, (g) => ({ action: "apply", rev: g((s) => s.draft.rev) }));
     const old = demo.request("POST", `/api/projects/${P}/proposals/${body.proposal.id}`, { action: "dismiss" });
     expect(old).toMatchObject({ status: 409, body: { error: "This suggestion was already handled." } });

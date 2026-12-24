@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { addAsset, addRender, claimNextJob, createProject, enqueueJob, getJob, resetDbForTests, retryJob, updateJob } from "../src/db";
-import { addProposal, adoptRender, applyProposal, dismissProposal, editDraft, fillFraming, getDraft, getProposal, listProposals, moveInHistory, openVersion, StaleDraftError } from "../src/draft";
+import { addProposal, adoptRender, applyProposal, dismissProposal, editDraft, fillFraming, getDraft, getProposal, listProposals, moveInHistory, openVersion, proposeCleanup, StaleDraftError } from "../src/draft";
 import { bindPlan } from "../src/edit/plan";
 import { propose } from "../src/runner";
 import { resolveProviders } from "../src/providers";
@@ -151,4 +151,22 @@ it("retries only what failed or was cancelled", () => {
   const again = retryJob(j.id);
   expect(again).toMatchObject({ status: "queued", type: "render", payload: { aspect: "1:1" } });
   expect(getJob(j.id)!.status).toBe("error");
+});
+
+it("retries once when the button is pressed twice", () => {
+  const j = enqueueJob(id, "render", { aspect: "1:1" });
+  updateJob(claimNextJob()!.id, { status: "error", error: "disk full" });
+  expect(retryJob(j.id).id).toBe(retryJob(j.id).id);
+});
+
+it("offers one clean-up at a time", () => {
+  version(1, base());
+  const first = proposeCleanup(id)!;
+  expect(proposeCleanup(id)!.id).toBe(first.id);
+  editDraft(id, 1, [{ op: "trim_to", id: "c1", in: 0.4, out: 4 }]);
+  editDraft(id, 2, [{ op: "place_clip", id: "c1", before: null }]);
+  expect(proposeCleanup(id)!.id).toBe(first.id); // the same words, wherever the clip is
+  editDraft(id, 3, [{ op: "delete_clips", ids: ["c1"] }]);
+  expect(proposeCleanup(id)).toBeNull();
+  expect(listProposals(id).filter((p) => p.status === "open")).toEqual([]);
 });

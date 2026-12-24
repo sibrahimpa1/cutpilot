@@ -33,6 +33,7 @@ export type Measurement = {
 export const DEFAULT_LUFS = -14; // what the large video platforms normalise to
 const MAX_CPS = 24;
 const FLASH = 0.5;
+const CLASH = 0.3; // titles of dissolving shots overlap by a little
 const PUNCH_IN = 1.12;
 
 const n1 = (x: number) => x.toFixed(1);
@@ -85,9 +86,18 @@ export function checkTimeline(t: Timeline): Finding[] {
   t.titles.forEach((x, i) => {
     const id = x.id ?? String(i);
     const words = x.text.split(/\s+/).filter(Boolean).length;
+    const next = t.titles.slice(i + 1).find((y) => y.start < x.end + 10 && y.start - x.start >= 0.5);
     const need = Math.min(total - x.start, 0.8 + words * 0.3);
+    const room = (next?.start ?? total) - x.start;
     if (x.end - x.start < need - 0.05)
-      add("title-time", "warning", id, `"${x.text}" needs about ${n1(need)} s to read and gets ${n1(x.end - x.start)} s.`, x.start, x.id ? { label: "Hold longer", ops: [{ op: "update_title", id: x.id, end: x.start + need }] } : undefined);
+      add("title-time", "warning", id, `"${x.text}" needs about ${n1(need)} s to read and gets ${n1(x.end - x.start)} s.`, x.start, x.id && room >= need - 0.05 ? { label: "Hold longer", ops: [{ op: "update_title", id: x.id, end: x.start + need }] } : undefined);
+    // Only one title is drawn at a time, so a second one waits unseen until the first is over.
+    const under = t.titles.slice(0, i).find((y) => y.end - x.start > CLASH && x.end > y.start);
+    if (under) {
+      const fix = x.start - under.start >= 1 && under.id ? { label: "End the first sooner", ops: [{ op: "update_title", id: under.id, end: x.start } as RevisionOp] }
+        : x.id && under.end < total - 1 ? { label: "Move it after", ops: [{ op: "update_title", id: x.id, start: under.end, end: Math.min(total, under.end + x.end - x.start) } as RevisionOp] } : undefined;
+      add("title-clash", "problem", id, `"${x.text}" is hidden behind "${under.text}".`, x.start, fix);
+    }
     const box = titleLayout(x, t.aspect);
     if (box.tooWide) add("title-width", "problem", id, `"${x.text}" is wider than the ${t.aspect} frame.`, x.start);
     const hit = chunks.find((c) => {

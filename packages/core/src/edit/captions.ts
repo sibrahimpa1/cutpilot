@@ -3,9 +3,9 @@
  * browser preview shows the same SVG, so what you see while editing is what gets encoded.
  */
 
-import { ASPECT_SIZE, clipDuration, clipStarts, type CaptionStyle, type Timeline, type Title, type Word } from "../types";
+import { ASPECT_SIZE, clipDuration, clipStarts, timelineDuration, type CaptionStyle, type Timeline, type Title, type Word } from "../types";
 
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']+/gu, "");
 
 /** Map every clip's source-time words onto the final timeline clock, then apply caption replacements. */
 export function timelineWords(t: Timeline): Word[] {
@@ -109,10 +109,15 @@ export function overlaySegments(t: Timeline, total: number): OverlaySegment[] {
   }
   const times = [...cuts].filter((x) => x >= 0 && x <= total).sort((a, b) => a - b);
   const segs: OverlaySegment[] = [];
+  let open = 0;
   for (let i = 0; i < times.length - 1; i++) {
     const a = times[i];
     const b = times[i + 1];
-    if (b - a < 1 / 60) continue;
+    // Too short to draw. The state before it holds on, so no time goes missing and later captions stay in sync.
+    if (b - a < 1 / 60) {
+      if (segs.length) segs[segs.length - 1].end = open = b;
+      continue;
+    }
     const mid = (a + b) / 2;
     const title = t.titles.find((x) => mid >= x.start && mid < x.end) ?? null;
     const chunk = chunks.find((c) => mid >= c.start && mid < c.end) ?? null;
@@ -127,7 +132,8 @@ export function overlaySegments(t: Timeline, total: number): OverlaySegment[] {
     const key = JSON.stringify([title?.text ?? null, title?.position ?? null, chunk ? chunk.words.map((w) => w.text) : null, active]);
     const last = segs[segs.length - 1];
     if (last && last.key === key) last.end = b;
-    else segs.push({ start: a, end: b, state: { title, chunk, active }, key });
+    else segs.push({ start: open, end: b, state: { title, chunk, active }, key });
+    open = b;
   }
   return segs;
 }
@@ -138,14 +144,19 @@ export function overlaySegments(t: Timeline, total: number): OverlaySegment[] {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** Greedy word wrap using an average glyph width estimate (bold sans ≈ 0.58em). */
+/** Characters as wide as they are tall: Chinese, Japanese, Korean, full-width forms and emoji. */
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\u3000-\u303f\uff00-\uff60]/gu;
+/** Length in average Latin letters (bold sans ≈ 0.58em). Marks that sit on another letter take no room. */
+const letters = (s: string) => s.replace(/\p{M}/gu, "").length + (s.match(WIDE)?.length ?? 0) * (1 / 0.58 - 1);
+
+/** Greedy word wrap using that estimate. */
 export function wrap(words: string[], fontSize: number, maxWidth: number): number[][] {
   const lines: number[][] = [];
   let line: number[] = [];
   let width = 0;
   const space = fontSize * 0.3;
   words.forEach((w, i) => {
-    const ww = w.length * fontSize * 0.58;
+    const ww = letters(w) * fontSize * 0.58;
     if (line.length && width + space + ww > maxWidth) {
       lines.push(line);
       line = [];
@@ -158,6 +169,23 @@ export function wrap(words: string[], fontSize: number, maxWidth: number): numbe
   return lines;
 }
 
+/** The stretch nearest to `at` where no title is up yet, so a new one is seen. */
+export function titleSpot(t: Timeline, at: number, length = 3): { start: number; end: number } {
+  const total = timelineDuration(t);
+  const all = [...t.titles].sort((a, b) => a.start - b.start);
+  const gaps: [number, number][] = [];
+  let from = 0;
+  for (const x of all) {
+    if (x.start - from >= 0.5) gaps.push([from, x.start]);
+    from = Math.max(from, x.end);
+  }
+  if (total - from >= 0.5) gaps.push([from, total]);
+  const off = ([a, b]: [number, number]) => Math.max(0, a - at, at - (b - 0.5));
+  const [a, b] = gaps.sort((x, y) => off(x) - off(y))[0] ?? [Math.min(at, Math.max(0, total - 0.5)), total];
+  const start = Math.max(a, Math.min(at, b - Math.min(length, b - a)));
+  return { start, end: Math.min(b, start + length) };
+}
+
 /** Where the title sits, in output pixels. */
 export function titleLayout(title: Pick<Title, "text" | "position">, aspect: Timeline["aspect"]) {
   const { width: W, height: H } = ASPECT_SIZE[aspect];
@@ -167,7 +195,7 @@ export function titleLayout(title: Pick<Title, "text" | "position">, aspect: Tim
   const lines = wrap(words, fs, W * 0.8).map((l) => l.map((i) => words[i]).join(" "));
   const lh = fs * 1.2;
   const h = lines.length * lh + fs * 0.8;
-  const natural = Math.max(...lines.map((l) => l.length)) * fs * 0.58 + fs * 1.4;
+  const natural = Math.max(0, ...lines.map(letters)) * fs * 0.58 + fs * 1.4;
   const w = Math.min(W * 0.88, natural);
   const y = title.position === "center" ? (H - h) / 2 : portrait ? H * 0.12 : H * 0.08;
   return { x: (W - w) / 2, y, w, h, fs, lh, lines, tooWide: natural > W * 0.96 };
@@ -184,7 +212,7 @@ export function captionLayout(chunk: Pick<Chunk, "words">, aspect: Timeline["asp
   const lh = fs * 1.22;
   const h = lines.length * lh;
   const y = (portrait ? H * 0.8 : H * 0.9) - h;
-  const maxChars = Math.max(...lines.map((l) => l.map((i) => words[i]).join(" ").length));
+  const maxChars = Math.max(0, ...lines.map((l) => letters(l.map((i) => words[i]).join(" "))));
   const natural = maxChars * fs * 0.56 + fs * 1.2;
   const w = Math.min(W * 0.92, natural);
   return { x: (W - w) / 2, y, w, h, fs, lh, lines, words, tooWide: natural > W };

@@ -129,6 +129,11 @@ export function itemStates(t: Timeline, items: PlanItem[], ctx: EditContext = {}
   });
 }
 
+/** What the clean-up is called in the list of suggestions. */
+export const CLEANUP = "Fillers and long pauses";
+/** Do two suggestions ask for the same operations? */
+export const samePlan = (a: PlanItem[], b: PlanItem[]) => JSON.stringify(a.map((i) => i.ops)) === JSON.stringify(b.map((i) => i.ops));
+
 const FILLER = /^(um+|uh+|erm|er|ah|hm+|mhm)$/i;
 const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}']+/gu, "");
 /** Pauses longer than this are shortened to KEEP_PAUSE. */

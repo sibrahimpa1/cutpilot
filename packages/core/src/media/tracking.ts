@@ -76,6 +76,15 @@ export function simplify(kf: CropKeyframe[], tolerance = 0.01): CropKeyframe[] {
   return out;
 }
 
+const MAX_KEYS = 60;
+
+/** A long clip gets a coarser path, never one that stops halfway. */
+export function fitPath(kf: CropKeyframe[]): CropKeyframe[] {
+  let out = simplify(kf);
+  for (let tolerance = 0.015; out.length > MAX_KEYS; tolerance *= 1.5) out = simplify(kf, tolerance);
+  return out;
+}
+
 /** Track the subject inside [start, end] of a video. Keyframe times are relative to `start`. */
 export async function trackSubject(src: string, start: number, end: number, opts: { fps?: number; signal?: AbortSignal } = {}): Promise<CropKeyframe[]> {
   const fps = opts.fps ?? 4;
@@ -104,5 +113,5 @@ export async function trackSubject(src: string, start: number, end: number, opts
     pts.push({ t: f / fps, cx: centroid(columnEnergy(frame, prev)) });
     prev = frame;
   }
-  return simplify(smoothPath(pts)).slice(0, 60);
+  return fitPath(smoothPath(pts));
 }

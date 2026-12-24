@@ -9,7 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
-  addProposal,
+  alreadyRendered,
   applyProposal,
   checkFile,
   checkTimeline,
@@ -18,7 +18,7 @@ import {
   describeTimeline,
   enqueueJob,
   executeJob,
-  findCleanup,
+  proposeCleanup,
   getDraft,
   getJob,
   getNodeRuns,
@@ -59,6 +59,15 @@ async function waitForJob(job: Job, timeoutMs = 30 * 60_000): Promise<Job> {
     if (Date.now() - started > timeoutMs) return j;
     await new Promise((r) => setTimeout(r, 500));
   }
+}
+
+/** The version somebody named. An unknown number is an error, never quietly the latest. */
+function versionOf(projectId: string, version?: number) {
+  if (version == null) return undefined;
+  const all = listRenders(projectId);
+  const r = all.find((x) => x.version === version);
+  if (!r) throw new Error(`There is no version ${version}. Versions: ${all.map((x) => x.version).join(", ") || "none"}.`);
+  return r;
 }
 
 function projectSummary(id: string) {
@@ -142,16 +151,17 @@ server.registerTool(
     },
   },
   async ({ projectId, brief, mode, step, params }) => {
-    const p = getProject(projectId);
-    if (!p) throw new Error("Project not found");
-    const graphs = structuredClone(p.graphs);
-    if (step && params) {
-      const m = (mode ?? p.mode) as Mode;
-      const node = graphs[m].nodes.find((n) => n.id === step);
-      if (!node) throw new Error(`Unknown step "${step}". Steps: ${graphs[m].nodes.map((n) => n.id).join(", ")}`);
-      node.params = { ...node.params, ...params };
-    }
-    updateProject(projectId, { brief: brief ?? p.brief, mode: mode ?? p.mode, graphs });
+    // Merged against the stored project inside one transaction, so a change made in the app meanwhile survives.
+    updateProject(projectId, (p) => {
+      const graphs = structuredClone(p.graphs);
+      if (params) {
+        const m = (mode ?? p.mode) as Mode;
+        const node = graphs[m].nodes.find((n) => n.id === step);
+        if (!node) throw new Error(`${step ? `Unknown step "${step}"` : "Name the step these parameters belong to"}. Steps: ${graphs[m].nodes.map((n) => n.id).join(", ")}`);
+        node.params = { ...node.params, ...params };
+      }
+      return { brief: brief ?? p.brief, mode: mode ?? p.mode, graphs };
+    });
     return json(projectSummary(projectId));
   },
 );
@@ -200,7 +210,7 @@ server.registerTool(
     inputSchema: { projectId: z.string(), instruction: z.string(), baseVersion: z.number().int().optional() },
   },
   async ({ projectId, instruction, baseVersion }) => {
-    const base = baseVersion != null ? listRenders(projectId).find((r) => r.version === baseVersion) : undefined;
+    const base = versionOf(projectId, baseVersion);
     const job = enqueueJob(projectId, "revise", { instruction, baseRenderId: base?.id });
     return json(jobResult(await waitForJob(job), projectId));
   },
@@ -215,7 +225,7 @@ server.registerTool(
     inputSchema: { projectId: z.string(), ops: z.array(z.record(z.string(), z.unknown())), baseVersion: z.number().int().optional() },
   },
   async ({ projectId, ops, baseVersion }) => {
-    const base = baseVersion != null ? listRenders(projectId).find((r) => r.version === baseVersion) : undefined;
+    const base = versionOf(projectId, baseVersion);
     const job = enqueueJob(projectId, "revise", { ops, baseRenderId: base?.id });
     return json(jobResult(await waitForJob(job), projectId));
   },
@@ -243,8 +253,8 @@ server.registerTool(
   },
   async ({ projectId, instruction }) => {
     if (!instruction) {
-      const items = findCleanup(draftOf(projectId).timeline);
-      return items.length ? json(addProposal({ projectId, request: "Fillers and long pauses", planner: "rules", note: null, items })) : text("No filler words or long pauses.");
+      const found = proposeCleanup(projectId);
+      return found ? json(found) : text("No filler words or long pauses.");
     }
     const j = await waitForJob(enqueueJob(projectId, "propose", { instruction }));
     return j.status === "done" ? json(listProposals(projectId)[0]) : json({ status: j.status, error: j.error });
@@ -258,7 +268,7 @@ server.registerTool(
     description: "Apply a suggestion to the working edit as one undoable step. Only do this once the user has agreed to the items. Leave items out to accept all of them.",
     inputSchema: { projectId: z.string(), suggestionId: z.string(), items: z.array(z.string()).optional() },
   },
-  async ({ projectId, suggestionId, items }) => json(draftSummary(projectId, applyProposal(projectId, suggestionId, draftOf(projectId).rev, items))),
+  async ({ projectId, suggestionId, items }) => json(draftSummary(projectId, applyProposal(projectId, suggestionId, draftOf(projectId).rev, items, "ai"))),
 );
 
 server.registerTool(
@@ -289,10 +299,13 @@ server.registerTool(
   },
   async ({ projectId, formats }) => {
     const { timeline } = draftOf(projectId);
-    const jobs = [...new Set(formats)].map((aspect) => enqueueJob(projectId, "render", { timeline, aspect }));
+    const wanted = [...new Set(formats)];
+    const jobs = wanted.map((aspect) => enqueueJob(projectId, "render", { timeline, aspect }));
     const done: Job[] = [];
     for (const j of jobs) done.push(await waitForJob(j));
-    return json({ jobs: done.map((j) => ({ status: j.status, message: j.message, error: j.error })), versions: projectSummary(projectId).versions.slice(0, formats.length) });
+    // The files of this edit, which need not be the newest ones.
+    const ids = wanted.map((aspect) => alreadyRendered(projectId, { ...timeline, aspect })?.id);
+    return json({ jobs: done.map((j) => ({ status: j.status, message: j.message, error: j.error })), versions: projectSummary(projectId).versions.filter((v) => ids.includes(v.id)) });
   },
 );
 

@@ -218,8 +218,9 @@ export const RevisionOp = z.discriminatedUnion("op", [
   z.object({ op: z.literal("remove_phrase"), text: z.string().min(1) }),
   z.object({ op: z.literal("set_aspect"), aspect: Aspect }),
   z.object({ op: z.literal("replace_caption_text"), find: z.string().min(1), replace: z.string() }),
+  z.object({ op: z.literal("remove_caption_fix"), find: z.string().min(1) }),
   z.object({ op: z.literal("set_caption_style"), style: CaptionStyle }),
-  z.object({ op: z.literal("set_title"), text: z.string() }),
+  z.object({ op: z.literal("set_title"), text: TitleText }),
   z.object({ op: z.literal("remove_titles") }),
   z.object({ op: z.literal("set_music_volume"), volume: z.number().min(0).max(1) }),
   z.object({ op: z.literal("remove_music") }),
@@ -264,6 +265,8 @@ export type RevisionOp = z.infer<typeof RevisionOp>;
 export const RevisionPlan = z.object({
   ops: z.array(RevisionOp),
   explanation: z.string(),
+  /** Parts of the request that were not planned, one sentence each. */
+  missed: z.array(z.string()).optional(),
 });
 export type RevisionPlan = z.infer<typeof RevisionPlan>;
 

@@ -1,4 +1,6 @@
 import {
+  clipDuration,
+  clipStarts,
   timelineDuration,
   type Aspect,
   type MomentSelection,
@@ -178,22 +180,54 @@ export function heuristicScript(prompt: string, seconds: number, narration: "aut
 
 /* ----------------------------- revisions ---------------------------- */
 
-const ORDINALS: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, last: -1 };
+const ORDINALS: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10 };
+const COUNTS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+const NTH = `(?:${Object.keys(ORDINALS).join("|")}|last|#?\\d+(?:st|nd|rd|th)?)`;
+const SOME = `${NTH}(?:(?:\\s*,\\s*|\\s+)?(?:(?:and|&|to|through|-)\\s*)?(?:the\\s+)?${NTH})*`;
+const SHOT = "(?:clip|section|part|scene|segment)s?";
+const AMOUNT = "(\\d+(?:\\.\\d+)?|a|one|two|three|half a)[\\s-]*(s|secs?|seconds?|m|mins?|minutes?)\\b";
 
-function clipIndex(word: string, count: number): number | null {
-  const w = word.toLowerCase();
-  if (w in ORDINALS) return ORDINALS[w] === -1 ? count - 1 : ORDINALS[w] - 1;
-  const n = parseInt(w.replace(/\D/g, ""), 10);
-  return Number.isFinite(n) ? n - 1 : null;
+/** "30 seconds", "1.5 min", "a minute", "0:45" in seconds. */
+const amount = (n: string, unit: string) => (n === "half a" ? 0.5 : n === "a" ? 1 : (COUNTS[n] ?? Number(n))) * (/^m/i.test(unit) ? 60 : 1);
+
+/** The clips a request names, as positions from 0. "2 and 3", "the first and the last", "2 to 4". null for one that is not there. */
+function clipIndexes(text: string, count: number): (number | null)[] {
+  const one = (w: string) => (w === "last" ? count : (ORDINALS[w] ?? parseInt(w.replace(/\D/g, ""), 10)));
+  const found: (number | null)[] = [];
+  const all = [...text.toLowerCase().matchAll(new RegExp(NTH, "g"))];
+  all.forEach((m, i) => {
+    const n = one(m[0]);
+    const between = i ? text.toLowerCase().slice(all[i - 1].index + all[i - 1][0].length, m.index) : "";
+    if (/to|through|-/.test(between)) for (let k = one(all[i - 1][0]) + 1; k < n && k <= count; k++) found.push(k - 1);
+    found.push(n >= 1 && n <= count ? n - 1 : null);
+  });
+  return found;
 }
 
-/** Rule-based parser for common revision requests. Handles several requests joined by "and" / ";". */
+/** Rule-based parser for common revision requests. Handles several requests in one message. */
 export function heuristicRevision(instruction: string, t: Timeline): RevisionPlan {
+  // Positions mean the edit as the person sees it, while operations run one after another. So changes to
+  // the order come first, each counted from where the clips are by then, and the length is settled last.
+  const order = t.clips.map((_, i) => i);
+  const arrange: RevisionOp[] = [];
   const ops: RevisionOp[] = [];
+  let length: RevisionOp | null = null;
   const notes: string[] = [];
-  const parts = instruction.split(/;|\n|\band then\b|(?<=[.!])\s+|,?\s+and\s+(?=(?:make|remove|delete|cut|drop|replace|change|turn|set|add|use|move|trim|shorten|mute|no)\b)/i);
+  const left: string[] = [];
+  const total = timelineDuration(t);
+  const quotes: string[] = [];
+  const hide = (s: string) => s.replace(/["“][^"”]*["”]/g, (q) => `\u0001${quotes.push(q) - 1}\u0001`);
+  const show = (s: string) => s.replace(/\u0001(\d+)\u0001/g, (_, i) => quotes[Number(i)]);
+  const verb = "(?:make|remove|delete|cut|drop|replace|change|turn|set|add|use|move|trim|shorten|mute|no|keep|leave|don['’]?t|do not|never)\\b";
+  const parts = hide(instruction).split(new RegExp(`;|\\n|\\band then\\b|(?<=[.!])\\s+|,?\\s+but\\s+|,\\s*(?:and\\s+)?(?=${verb})|\\s+and\\s+(?=${verb})`, "i"));
+  const drop = (i: number) => {
+    const at = order.indexOf(i);
+    if (at < 0) return;
+    arrange.push({ op: "remove_clip", index: at });
+    order.splice(at, 1);
+  };
   for (const raw of parts) {
-    const p = raw.trim();
+    const p = show(raw).trim();
     if (!p) continue;
     let m: RegExpMatchArray | null;
     const aspect: Aspect | null = /\b(9[:x/]16|vertical|portrait|reels?|tiktok|shorts)\b/i.test(p)
@@ -203,8 +237,25 @@ export function heuristicRevision(instruction: string, t: Timeline): RevisionPla
         : /\b(16[:x/]9|horizontal|landscape|youtube)\b/i.test(p)
           ? "16:9"
           : null;
+    const setLength = (seconds: number) => void (length = { op: "target_duration", seconds: Math.max(1, Number(seconds.toFixed(1))) });
+    const lengthIn = "\\b(?:to|under|below|within|over|than|max(?:imum)?|shorten|make (?:it|this|the \\w+)\\D{0,20}?|keep it|get it|cut (?:it )?down|trim (?:it )?down)\\s+(?:(?:about|around|roughly|at most|a max(?:imum)? of|max(?:imum)?|of|in|to|into|under|below|exactly|just)\\s+)*";
     if ((m = p.match(/(?:replace|change|fix)\s+["“']([^"”']+)["”']\s+(?:with|to|into)\s+["“']([^"”']*)["”']/i))) {
       ops.push({ op: "replace_caption_text", find: m[1], replace: m[2] });
+    } else if ((m = p.match(new RegExp(`(?:cut|trim|shorten)\\s+(?:the\\s+)?(?:(${NTH})\\s+${SHOT}|${SHOT}\\s+(${NTH}))\\s+(to|by)\\s+${AMOUNT}`, "i")))) {
+      const [i] = clipIndexes(m[1] ?? m[2], t.clips.length);
+      const by = i == null ? 0 : m[3].toLowerCase() === "by" ? amount(m[4], m[5]) : clipDuration(t.clips[i]) - amount(m[4], m[5]);
+      if (i == null || !order.includes(i)) notes.push(`Couldn't find clip "${m[1] ?? m[2]}".`);
+      else if (by > 0) arrange.push({ op: "trim_clip", index: order.indexOf(i), head: 0, tail: by });
+      else notes.push(`Clip ${i + 1} is already that short.`);
+    } else if ((m = p.match(new RegExp(`${AMOUNT}\\s+shorter\\b`, "i")))) {
+      setLength(total - amount(m[1].toLowerCase(), m[2]));
+    } else if ((m = p.match(new RegExp(lengthIn + AMOUNT, "i")))) {
+      setLength(amount(m[1].toLowerCase(), m[2]));
+    } else if ((m = p.match(new RegExp(`${lengthIn}(?!9:16|16:9|1:1\\b)(\\d+):([0-5]\\d)\\b`, "i")))) {
+      setLength(Number(m[1]) * 60 + Number(m[2]));
+    } else if (/\b(don['’]?t|do not|never|keep|leave)\b/i.test(p)) {
+      if (/\bonly\b/i.test(p)) notes.push(`Not understood without an AI key: "${p}".`);
+      else left.push(p);
     } else if ((m = p.match(/(?:remove|delete|cut|drop)\s+(?:the\s+)?(?:part|bit|section|moment|line)?\s*(?:where|when)?\s*(?:he|she|they|i|we|it)?\s*(?:says?|said|mentions?)\s+["“']([^"”']+)["”']/i))) {
       ops.push({ op: "remove_phrase", text: m[1] });
     } else if (/\b(filler|fillers|ums?|uhs?|ums and uhs)\b/i.test(p) && /\b(remove|delete|cut|drop|clean|no)\b/i.test(p)) {
@@ -212,16 +263,25 @@ export function heuristicRevision(instruction: string, t: Timeline): RevisionPla
       const found = FILLER_WORDS.filter((f) => spoken.has(f));
       for (const f of found) ops.push({ op: "remove_phrase", text: f });
       if (!found.length) notes.push("No filler words found in the edit.");
-    } else if ((m = p.match(/(?:remove|delete|cut|drop)\s+(?:the\s+)?(\w+)\s+(?:clip|section|part|scene|segment)/i)) || (m = p.match(/(?:remove|delete|cut|drop)\s+(?:clip|section|part|scene|segment)\s+#?(\d+)/i))) {
-      const idx = clipIndex(m[1], t.clips.length);
-      if (idx != null && idx >= 0 && idx < t.clips.length) ops.push({ op: "remove_clip", index: idx });
-      else notes.push(`Couldn't find clip "${m[1]}".`);
-    } else if ((m = p.match(/move\s+(?:the\s+)?(\w+)\s+(?:clip|section|scene)\s+to\s+(?:the\s+)?(?:position\s+)?(\w+)/i))) {
-      const a = clipIndex(m[1], t.clips.length);
-      const b = /start|beginning|front|first/i.test(m[2]) ? 0 : /end|last/i.test(m[2]) ? t.clips.length - 1 : clipIndex(m[2], t.clips.length);
-      if (a != null && b != null) ops.push({ op: "move_clip", index: a, to: b });
-    } else if ((m = p.match(/(?:shorter|shorten|cut (?:it )?down|trim (?:it )?(?:down)?|under|max(?:imum)?|make it)\D{0,20}(\d+)\s*(?:s\b|sec|seconds)/i))) {
-      ops.push({ op: "target_duration", seconds: Number(m[1]) });
+    } else if ((m = p.match(new RegExp(`(?:remove|delete|cut|drop)\\s+(?:the\\s+)?(first|last)\\s+(${Object.keys(COUNTS).join("|")}|\\d+)\\s+${SHOT}`, "i")))) {
+      const n = Math.min(t.clips.length, COUNTS[m[2].toLowerCase()] ?? Number(m[2]));
+      for (let k = 0; k < n; k++) drop(/first/i.test(m[1]) ? k : t.clips.length - 1 - k);
+    } else if ((m = p.match(new RegExp(`(?:remove|delete|cut|drop)\\s+(?:the\\s+)?(?:(${SOME})\\s+${SHOT}\\b|${SHOT}\\s+(${SOME}))`, "i")))) {
+      const named = clipIndexes(m[1] ?? m[2], t.clips.length);
+      for (const i of named) if (i != null) drop(i);
+      if (named.includes(null)) notes.push(`There are ${t.clips.length} clips; "${m[1] ?? m[2]}" names one that isn't there.`);
+    } else if ((m = p.match(new RegExp(`(?:remove|delete|cut|drop)\\s+(?:the\\s+)?(\\w+)\\s+${SHOT}\\b`, "i")))) {
+      notes.push(`Couldn't find clip "${m[1]}".`);
+    } else if ((m = p.match(new RegExp(`move\\s+(?:the\\s+)?(?:(${NTH})\\s+${SHOT}|${SHOT}\\s+(${NTH}))\\s+to\\s+(?:the\\s+)?(?:position\\s+)?(\\w+)`, "i")))) {
+      const [a] = clipIndexes(m[1] ?? m[2], t.clips.length);
+      const b = /start|beginning|front|first/i.test(m[3]) ? 0 : /end|last/i.test(m[3]) ? order.length - 1 : (clipIndexes(m[3], t.clips.length)[0] ?? null);
+      const at = a == null ? -1 : order.indexOf(a);
+      if (at < 0 || b == null) notes.push(`Couldn't find that clip or position: "${p}".`);
+      else {
+        const to = Math.min(b, order.length - 1);
+        arrange.push({ op: "move_clip", index: at, to });
+        order.splice(to, 0, ...order.splice(at, 1));
+      }
     } else if (/\b(no|remove|turn off|disable|hide)\b.*\bcaptions?\b|\bcaptions? off\b/i.test(p)) {
       ops.push({ op: "set_caption_style", style: "off" });
     } else if (/\bkaraoke|word[- ]by[- ]word|animated captions?|highlight/i.test(p)) {
@@ -235,31 +295,34 @@ export function heuristicRevision(instruction: string, t: Timeline): RevisionPla
     } else if (/\b(no|remove|without|mute)\b.*\bmusic\b/i.test(p)) {
       ops.push({ op: "remove_music" });
     } else if (/\bmusic\b/i.test(p) && /\b(quieter|lower|softer|down)\b/i.test(p)) {
-      ops.push({ op: "set_music_volume", volume: Math.max(0.02, (t.music?.volume ?? 0.1) * 0.5) });
+      const v = t.music?.volume ?? 0.1;
+      ops.push({ op: "set_music_volume", volume: v > 0.02 ? Math.max(0.02, v * 0.5) : 0 });
     } else if (/\bmusic\b/i.test(p) && /\b(louder|higher|up)\b/i.test(p)) {
-      ops.push({ op: "set_music_volume", volume: Math.min(0.6, (t.music?.volume ?? 0.1) * 1.8) });
+      const v = t.music?.volume ?? 0.1;
+      ops.push({ op: "set_music_volume", volume: v < 0.6 ? Math.min(0.6, Math.max(0.05, v * 1.8)) : Math.min(1, v * 1.25) });
     } else if (aspect) {
       ops.push({ op: "set_aspect", aspect });
     } else {
       notes.push(`Not understood without an AI key: "${p}".`);
     }
   }
+  const all = [...arrange, ...ops, ...(length ? [length] : [])];
   const explanation =
-    (ops.length ? `Planned ${ops.length} change(s) with the offline rule parser.` : "No changes planned.") +
+    (all.length ? `Planned ${all.length} change(s) with the offline rule parser.` : left.length && !notes.length ? `Left as it is: ${left.join("; ")}.` : "No changes planned.") +
     (notes.length ? ` ${notes.join(" ")} Add ANTHROPIC_API_KEY for free-form revisions.` : "");
-  return { ops, explanation };
+  return { ops: all, explanation, ...(notes.length ? { missed: notes } : {}) };
 }
 
 export function describeTimeline(t: Timeline): string {
-  let offset = 0;
+  const starts = clipStarts(t);
   const lines = t.clips.map((c, i) => {
+    const offset = starts[i];
     const d = c.out - c.in;
     const text = (c.words ?? [])
       .filter((w) => w.end > c.in && w.start < c.out)
       .map((w) => w.text.trim())
       .join(" ");
     const line = `#${i} [${offset.toFixed(1)}–${(offset + d).toFixed(1)}s, ${d.toFixed(1)}s, ${c.kind}${c.label ? `, "${c.label}"` : ""}] ${text || "(no speech)"}`;
-    offset += d;
     return line;
   });
   return [

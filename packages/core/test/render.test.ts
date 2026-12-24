@@ -39,6 +39,14 @@ describe("buildRenderPlan", () => {
     expect(graph).toMatch(/fade=t=out:st=4\.65/);
   });
 
+  it("gives every clip whole frames that add up to the running time", () => {
+    const many = timeline(Array.from({ length: 40 }, (_, i) => clip(`c${i}`, 0, 0.484)));
+    const g = buildRenderPlan(many, {}, "/x.mp4").args.join(" ");
+    const frames = [...g.matchAll(/trim=end_frame=(\d+)/g)].map((m) => Number(m[1]));
+    expect(frames).toHaveLength(40);
+    expect(frames.reduce((a, b) => a + b, 0)).toBe(Math.round(40 * 0.484 * 30));
+  });
+
   it("refuses an empty timeline", () => {
     expect(() => buildRenderPlan(timeline([]), {}, "/x.mp4")).toThrow(/no clips/);
   });
@@ -80,6 +88,23 @@ describe.skipIf(!hasFfmpeg)("renderTimeline (FFmpeg integration)", () => {
     expect(p.hasAudio).toBe(true);
     expect(r.overlayFrames).toBeGreaterThan(2);
     expect(progress.at(-1)!).toBeGreaterThan(0.5);
+  });
+
+  it("still shows the right clip after many cuts that fall between frames", async () => {
+    const flat = async (name: string, colour: string) => {
+      const file = path.join(dir, `${name}.png`);
+      await ffmpeg(["-f", "lavfi", "-i", `color=${colour}:s=320x180`, "-frames:v", "1", file]);
+      return file;
+    };
+    const [blue, red] = [await flat("blue", "blue"), await flat("red", "red")];
+    const still = (id: string, src: string, out: number) => ({ id, kind: "image" as const, src, in: 0, out, words: [] });
+    // 40 shots of 0.484 s and a last one of 2 s: it starts at 19.36 s.
+    const t = timeline([...Array.from({ length: 40 }, (_, i) => still(`b${i}`, blue, 0.484)), still("last", red, 2)]);
+    const r = await renderTimeline(t, dir, {});
+    const colourAt = async (at: number) => [...(await ffmpeg(["-ss", String(at), "-i", r.path, "-frames:v", "1", "-vf", "scale=1:1,format=rgb24", "-f", "rawvideo", "pipe:1"])).stdout];
+    const [before, after] = [await colourAt(19.25), await colourAt(19.5)];
+    expect(before[2]).toBeGreaterThan(before[0]);
+    expect(after[0]).toBeGreaterThan(after[2]);
   });
 });
 

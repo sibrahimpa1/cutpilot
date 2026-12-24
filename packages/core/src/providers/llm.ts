@@ -61,6 +61,7 @@ const SCRIPT_SCHEMA = obj({
 const op = (name: string, props: Record<string, unknown> = {}) => obj({ op: { type: "string", enum: [name] }, ...props });
 const REVISION_SCHEMA = obj({
   explanation: str,
+  missed: { type: "array", items: str },
   ops: {
     type: "array",
     items: {
@@ -206,7 +207,7 @@ ${narration}
       `You revise a video edit by emitting operations on its edit decision list. Clip indexes are 0-based and refer to the CURRENT order; operations run in sequence, so account for earlier removals shifting later indexes.
 To remove filler words ("um", "uh"), emit one remove_phrase per filler word that appears in the transcript.
 Operations: remove_clip, move_clip, trim_clip (seconds off head/tail), remove_phrase (cut where an exact spoken phrase occurs), set_aspect, replace_caption_text (fix caption wording without touching audio), set_caption_style, set_title (opening on-screen title), remove_titles, set_music_volume (0–1), remove_music, target_duration (shorten by trimming the weakest clips).
-Prefer the smallest set of operations that does exactly what was asked. If something can't be done with these operations, say so in "explanation" and leave it out.`,
+Prefer the smallest set of operations that does exactly what was asked. If a part of the request can't be done with these operations, leave it out and add one short sentence about it to "missed"; otherwise "missed" is empty.`,
       `Brief: ${i.brief || "(none)"}\n\nCurrent edit:\n${describeTimeline(i.timeline)}\n\nRequested change: ${i.instruction}`,
     );
   }

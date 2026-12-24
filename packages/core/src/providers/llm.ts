@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import { config } from "../config";
+import { request } from "../net";
 import { MomentSelection, RevisionPlan, Script, type Timeline, type Word } from "../types";
 import { describeTimeline, heuristicRevision, heuristicScript, heuristicSelect, sentences } from "./heuristics";
 
@@ -86,7 +87,7 @@ export type Transport = (req: { system: string; user: string; jsonSchema: object
 
 /** Claude through the Anthropic API (structured outputs + server-side refusal fallbacks). */
 export function anthropicTransport(apiKey: string, model = config.anthropicModel): Transport {
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, timeout: 3 * 60_000, maxRetries: 2 });
   return async ({ system, user, jsonSchema, effort }) => {
     const params = {
       model,
@@ -107,7 +108,7 @@ export function anthropicTransport(apiKey: string, model = config.anthropicModel
 /** Claude through OpenRouter (one key for many models), with a strict JSON schema response format. */
 export function openrouterTransport(apiKey: string, model = config.openrouterModel): Transport {
   return async ({ system, user, jsonSchema, effort }) => {
-    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    const res = await request("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -125,7 +126,7 @@ export function openrouterTransport(apiKey: string, model = config.openrouterMod
         ],
         response_format: { type: "json_schema", json_schema: { name: "output", strict: true, schema: jsonSchema } },
       }),
-    });
+    }, { timeoutMs: 3 * 60_000 });
     const j: any = await res.json().catch(() => ({}));
     if (!res.ok || j.error) throw new Error(`OpenRouter ${res.status}: ${j.error?.message ?? res.statusText}`);
     const choice = j.choices?.[0];

@@ -3,12 +3,16 @@ import {
   getJob,
   getProject,
   getRender,
+  getRenderByJob,
   listRenders,
   logEvent,
-  requeueStaleJobs,
+  heartbeat,
+  releaseJob,
   updateJob,
+  workerSeen,
   type Job,
 } from "./db";
+import { UserError } from "./errors";
 import { CancelledError } from "./media/ffmpeg";
 import { resolveProviders, type Providers } from "./providers";
 import { applyOps, describeOp } from "./revise";
@@ -19,46 +23,59 @@ import { reframeTimeline } from "./workflow/nodes";
 export type RevisePayload = { instruction?: string; ops?: RevisionOp[]; baseRenderId?: string };
 export type RunPayload = { mode?: Mode; fromNodeId?: string; onlyNodeId?: string; force?: boolean };
 
-export async function executeJob(job: Job, providers: Providers = resolveProviders()) {
+/** Run a claimed job. `stop` aborts it and puts it back in the queue (worker shutdown). */
+export async function executeJob(job: Job, providers: Providers = resolveProviders(), stop?: AbortSignal) {
   const ctrl = new AbortController();
-  // Poll for cancel requests from the UI / MCP.
+  const onStop = () => ctrl.abort();
+  stop?.addEventListener("abort", onStop, { once: true });
+  // Renew the lease and pick up cancel requests from the UI / MCP.
+  let lost = false;
   const poll = setInterval(() => {
-    if (getJob(job.id)?.cancelRequested) ctrl.abort();
+    const h = heartbeat(job);
+    lost ||= h.lost;
+    if (h.lost || h.cancelRequested) ctrl.abort();
   }, 700);
   let lastWrite = 0;
   const progress = (p: number, message: string) => {
     const t = Date.now();
     if (t - lastWrite < 250 && p < 1) return; // keep SQLite writes cheap
     lastWrite = t;
-    updateJob(job.id, { progress: Math.min(0.999, p), message });
+    updateJob(job.id, { progress: Math.min(0.999, p), message }, job.owner);
   };
   try {
     if (job.type === "run_workflow") {
       const p = job.payload as RunPayload;
       const project = getProject(job.projectId)!;
       const mode = p.mode ?? project.mode;
-      const { render } = await runWorkflow(job.projectId, mode, p, providers, { signal: ctrl.signal, progress });
-      updateJob(job.id, { status: "done", progress: 1, message: render ? `Rendered v${render.version}` : "Everything was up to date" });
+      const { render } = await runWorkflow(job.projectId, mode, p, providers, { signal: ctrl.signal, progress, jobId: job.id });
+      updateJob(job.id, { status: "done", progress: 1, message: render ? `Rendered v${render.version}` : "Everything was up to date" }, job.owner);
     } else if (job.type === "revise") {
-      const render = await revise(job.projectId, job.payload as RevisePayload, providers, ctrl.signal, progress);
-      updateJob(job.id, { status: "done", progress: 1, message: `Rendered v${render.version}` });
+      const render = await revise(job.projectId, job.payload as RevisePayload, providers, ctrl.signal, progress, job.id);
+      updateJob(job.id, { status: "done", progress: 1, message: `Rendered v${render.version}` }, job.owner);
     } else {
       throw new Error(`Unknown job type ${job.type}`);
     }
   } catch (e: any) {
-    if (e instanceof CancelledError || ctrl.signal.aborted) updateJob(job.id, { status: "cancelled", message: "Cancelled" });
-    else updateJob(job.id, { status: "error", error: String(e.message ?? e), message: "Failed" });
+    if (lost) return;
+    if (stop?.aborted && !getJob(job.id)?.cancelRequested) releaseJob(job);
+    else if (e instanceof CancelledError || ctrl.signal.aborted) updateJob(job.id, { status: "cancelled", message: "Cancelled" }, job.owner);
+    else updateJob(job.id, { status: "error", error: String(e.message ?? e), message: "Failed" }, job.owner);
   } finally {
     clearInterval(poll);
+    stop?.removeEventListener("abort", onStop);
   }
 }
 
 /** Apply a revision (AI-planned from an instruction, or explicit ops from the editor) and render a new version. */
-export async function revise(projectId: string, payload: RevisePayload, providers: Providers, signal: AbortSignal, progress: (p: number, m: string) => void) {
+export async function revise(projectId: string, payload: RevisePayload, providers: Providers, signal: AbortSignal, progress: (p: number, m: string) => void, jobId: string | null = null) {
   const project = getProject(projectId);
   if (!project) throw new Error("Project not found");
+  // This job already produced its version before it was interrupted: don't render it twice.
+  const finished = jobId ? getRenderByJob(jobId) : null;
+  if (finished) return finished;
   const base = payload.baseRenderId ? getRender(payload.baseRenderId) : listRenders(projectId)[0];
   if (!base) throw new Error("Render the workflow once before revising.");
+  if (base.projectId !== projectId) throw new UserError("That version belongs to another project.", 404);
   const started = Date.now();
   let ops: RevisionOp[];
   let label: string;
@@ -91,19 +108,27 @@ export async function revise(projectId: string, payload: RevisePayload, provider
     progress(0.15, "Tracking subject for the new format");
     timeline = (await reframeTimeline(timeline, "track", signal)).timeline;
   }
-  return renderVersion(projectId, base.mode, timeline, `Revision of v${base.version}: ${label}`.slice(0, 200), signal, (p, m) => progress(0.2 + 0.8 * p, m));
+  return renderVersion(projectId, base.mode, timeline, `Revision of v${base.version}: ${label}`.slice(0, 200), signal, (p, m) => progress(0.2 + 0.8 * p, m), jobId);
 }
 
-/** Long-running worker loop: one job at a time, crash-safe via SQLite. */
-export async function workerLoop(opts: { idleMs?: number; once?: boolean; onJob?: (j: Job) => void } = {}) {
-  const requeued = requeueStaleJobs();
-  if (requeued) console.log(`[worker] requeued ${requeued} interrupted job(s)`);
-  for (;;) {
+/** Long-running worker loop: one job at a time. Ends when `stop` fires and the current job has been handed back. */
+export async function workerLoop(opts: { idleMs?: number; once?: boolean; onJob?: (j: Job) => void; stop?: AbortSignal } = {}) {
+  workerSeen();
+  const alive = setInterval(workerSeen, 5000);
+  try {
+    await loop(opts);
+  } finally {
+    clearInterval(alive);
+  }
+}
+
+async function loop(opts: { idleMs?: number; once?: boolean; onJob?: (j: Job) => void; stop?: AbortSignal }) {
+  while (!opts.stop?.aborted) {
     const job = claimNextJob();
     if (job) {
       opts.onJob?.(job);
       // Providers are resolved per job, so a freshly downloaded model or installed tool is picked up without a restart.
-      await executeJob(job, resolveProviders());
+      await executeJob(job, resolveProviders(), opts.stop);
       const done = getJob(job.id);
       console.log(`[worker] ${job.type} ${job.id} → ${done?.status}${done?.error ? `: ${done.error}` : ""}`);
       if (opts.once) return;

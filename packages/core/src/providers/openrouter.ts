@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "../config";
 import { ffmpeg, probe, toWav } from "../media/ffmpeg";
+import { download, request } from "../net";
 import type { Aspect } from "../types";
 import type { TTSProvider } from "./speech";
 
@@ -31,7 +32,8 @@ function headers(key: string) {
 }
 
 async function postJson(key: string, url: string, body: unknown, signal?: AbortSignal): Promise<any> {
-  const res = await fetch(`${BASE}${url}`, { method: "POST", headers: headers(key), body: JSON.stringify(body), signal });
+  // No automatic retry: a POST that timed out may still have been billed.
+  const res = await request(`${BASE}${url}`, { method: "POST", headers: headers(key), body: JSON.stringify(body) }, { signal, timeoutMs: 5 * 60_000 });
   const j: any = await res.json().catch(() => ({}));
   if (!res.ok || j.error) throw new Error(`OpenRouter ${url} ${res.status}: ${j.error?.message ?? res.statusText}`);
   return j;
@@ -39,12 +41,11 @@ async function postJson(key: string, url: string, body: unknown, signal?: AbortS
 
 /** Stream a chat completion with audio output and return the decoded audio bytes. */
 async function streamAudio(key: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<{ audio: Buffer; transcript: string; cost: number }> {
-  const res = await fetch(`${BASE}/chat/completions`, {
-    method: "POST",
-    headers: headers(key),
-    body: JSON.stringify({ ...body, stream: true, modalities: ["text", "audio"] }),
-    signal,
-  });
+  const res = await request(
+    `${BASE}/chat/completions`,
+    { method: "POST", headers: headers(key), body: JSON.stringify({ ...body, stream: true, modalities: ["text", "audio"] }) },
+    { signal, timeoutMs: 5 * 60_000 },
+  );
   if (!res.ok || !res.body) throw new Error(`OpenRouter audio ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const chunks: Buffer[] = [];
   let transcript = "";
@@ -181,7 +182,7 @@ const modelCache = new Map<string, VideoModelInfo>();
 export async function videoModelInfo(key: string, model: string): Promise<VideoModelInfo> {
   const hit = modelCache.get(model);
   if (hit) return hit;
-  const res = await fetch(`${BASE}/videos/models`, { headers: headers(key) });
+  const res = await request(`${BASE}/videos/models`, { headers: headers(key) }, { retries: 2, timeoutMs: 20_000 });
   const j: any = await res.json().catch(() => ({}));
   const m = (j.data ?? j ?? []).find?.((x: any) => x.id === model);
   const info: VideoModelInfo = {
@@ -228,15 +229,13 @@ export async function awaitVideo(key: string, job: VideoJob, out: string, signal
   const started = Date.now();
   for (;;) {
     if (signal?.aborted) throw new Error("Cancelled");
-    const res = await fetch(`${BASE}/videos/${job.id}`, { headers: headers(key), signal });
+    const res = await request(`${BASE}/videos/${encodeURIComponent(job.id)}`, { headers: headers(key) }, { signal, retries: 3, timeoutMs: 30_000 });
     const j: any = await res.json().catch(() => ({}));
     if (j.status === "completed") {
       report(spend, j.usage?.cost ?? 0, `video ${job.seconds}s (${job.model})`);
       const url = j.unsigned_urls?.[0] ?? `${BASE}/videos/${job.id}/content?index=0`;
-      const dl = await fetch(url, { headers: headers(key), signal });
-      if (!dl.ok) throw new Error(`Video download failed: ${dl.status}`);
-      writeFileSync(out, Buffer.from(await dl.arrayBuffer()));
-      return out;
+      // The result usually sits on a storage host. The API key must not travel there.
+      return download(url, out, { signal, auth: { Authorization: `Bearer ${key}` }, authOrigin: new URL(BASE).origin, maxBytes: 500e6 });
     }
     if (j.status === "failed" || j.status === "cancelled" || j.status === "expired") throw new Error(`Video generation ${j.status}: ${j.error?.message ?? j.error ?? ""}`);
     if (Date.now() - started > 15 * 60_000) throw new Error("Video generation timed out after 15 minutes.");

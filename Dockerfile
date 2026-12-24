@@ -34,5 +34,9 @@ ENV NODE_ENV=production \
     CAPTION_FONT="Liberation Sans" \
     NODE_OPTIONS=--disable-warning=ExperimentalWarning
 EXPOSE 3210
+# Media tools parse files other people made: run them without root.
+RUN mkdir -p /app/data && chown node:node /app/data
+USER node
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD ["node", "-e", "fetch('http://127.0.0.1:3210/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
-CMD ["pnpm", "--filter", "@cutpilot/web", "start"]
+CMD ["web"]

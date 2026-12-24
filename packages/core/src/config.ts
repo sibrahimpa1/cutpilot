@@ -24,6 +24,9 @@ export function projectDir(projectId: string, ...sub: string[]): string {
 }
 
 export const config = {
+  get maxUploadBytes() {
+    return (Number(env("MAX_UPLOAD_MB")) || 4096) * 1e6;
+  },
   get anthropicKey() {
     return env("ANTHROPIC_API_KEY");
   },

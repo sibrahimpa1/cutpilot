@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addRender, getNodeRuns, getProject, listAssets, logEvent, nextRenderVersion, upsertNodeRun, type RenderRow } from "../db";
+import { addRender, getNodeRuns, getProject, getRenderByJob, listAssets, logEvent, nextRenderVersion, upsertNodeRun, type RenderRow } from "../db";
 import { projectDir } from "../config";
 import { renderTimeline } from "../media/render";
 import type { Providers } from "../providers";
@@ -57,6 +57,7 @@ export type RunOptions = {
 export type JobHooks = {
   signal: AbortSignal;
   progress: (p: number, message: string) => void;
+  jobId?: string;
 };
 
 /**
@@ -147,7 +148,7 @@ export async function runWorkflow(projectId: string, mode: Mode, opts: RunOption
       if (node.type === "render") {
         const timeline: Timeline = inputs.music?.timeline ?? inputs.reframe?.timeline ?? inputs.assemble_edit?.timeline ?? inputs.assemble_generated?.timeline;
         if (!timeline) throw new Error("Nothing to render yet.");
-        render = await renderVersion(projectId, mode, timeline, `${mode === "edit" ? "Edit" : "Generated"} from workflow`, hooks.signal, (p, m) => progress(p, m));
+        render = await renderVersion(projectId, mode, timeline, `${mode === "edit" ? "Edit" : "Generated"} from workflow`, hooks.signal, (p, m) => progress(p, m), hooks.jobId);
         output = { renderId: render.id, version: render.version, path: render.path, thumb: render.thumb, duration: render.duration };
         provider = "FFmpeg";
       } else {
@@ -204,7 +205,12 @@ export async function renderVersion(
   label: string,
   signal: AbortSignal,
   onProgress: (p: number, msg: string) => void,
+  jobId: string | null = null,
 ): Promise<RenderRow> {
+  // At-least-once delivery: a job that crashed after saving its version returns that version.
+  const timelineHash = hash(timeline);
+  const done = jobId ? getRenderByJob(jobId) : null;
+  if (done?.timelineHash === timelineHash) return done;
   const version = nextRenderVersion(projectId);
   const dir = projectDir(projectId, "renders", `v${version}`);
   const r = await renderTimeline(timeline, dir, { signal, onProgress, fileName: `v${version}_${timeline.aspect.replace(":", "x")}.mp4` });
@@ -222,6 +228,8 @@ export async function renderVersion(
     height: r.height,
     sizeBytes: r.sizeBytes,
     renderMs: r.renderMs,
+    jobId,
+    timelineHash,
   });
   logEvent({
     projectId,

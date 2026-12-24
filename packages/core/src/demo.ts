@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { dataDir } from "./config";
 import { ffmpeg } from "./media/ffmpeg";
@@ -59,6 +59,8 @@ function personSvg() {
 export async function makeDemoFootage(outDir = path.join(dataDir(), "demo")): Promise<string> {
   const out = path.resolve(outDir);
   const file = path.join(out, "founder-interview.mp4");
+  // Written under a temporary name first: a second click must not pick up a half-written file.
+  const tmp = path.join(out, `founder-interview.${process.pid}.part.mp4`);
   if (existsSync(file)) return file;
   mkdirSync(out, { recursive: true });
   writeFileSync(path.join(out, "bg.png"), svgToPng(backgroundSvg()));
@@ -81,9 +83,10 @@ export async function makeDemoFootage(outDir = path.join(dataDir(), "demo")): Pr
       "-t", String(duration + 0.5),
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-shortest",
-      file,
+      tmp,
     ],
   );
+  renameSync(tmp, file);
   return file;
 }
 

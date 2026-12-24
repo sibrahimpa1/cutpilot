@@ -408,7 +408,8 @@ const executors: Record<NodeType, NodeExecutor> = {
       src = await generateMusicBed(path.join(ctx.dir, "music.wav"), 32, seed, ctx.signal);
       provider = "FFmpeg synth";
     } else if (source !== "ai") {
-      const a = need(getAsset(source), `Music asset ${source} not found.`);
+      const a = getAsset(source);
+      if (!a || a.projectId !== ctx.project.id) throw new Error("The chosen music file is not in this project.");
       src = a.path;
     }
     t.music = { src: src!, volume, duck: speech };

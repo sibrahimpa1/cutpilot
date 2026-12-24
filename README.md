@@ -107,6 +107,10 @@ pnpm dev                   # web on http://localhost:3210 + background worker
 
 Open the app and click **Try with demo footage**. It generates a short fictional interview (synthetic presenter, synthetic voice), creates an Edit project and you can press **Run workflow**.
 
+### Access
+
+The server answers only on `localhost` until you set `CUTPILOT_TOKEN`; with a token, every request needs it. Writes from other sites are refused, uploads are checked by content before FFmpeg opens them, and the containers run without root.
+
 ### Docker
 
 ```bash
@@ -187,7 +191,7 @@ flowchart LR
 - **Subject tracking** samples frames at 4 fps as 96×54 grayscale, scores columns by motion and contrast, takes the weighted centroid, then smooths it and limits pan speed so the virtual camera moves like an operator. The path becomes a piecewise-linear FFmpeg `crop` expression. No GPU and no model download.
 - **Clean cuts**: clip padding never extends into a neighbouring word, so no stray syllables at edit points.
 - **Caching**: each step is hashed from its params, upstream hashes, the brief, the assets and the active provider. "Run" redoes only what changed; "This step only" and "Run from here" force a step.
-- **Jobs** live in SQLite and are claimed atomically, so you can run several workers; jobs interrupted by a crash are re-queued, and running jobs can be cancelled (FFmpeg is killed).
+- **Jobs** live in SQLite and are claimed atomically, with a lease the worker keeps renewing, so several workers can run side by side. A crashed worker's job is picked up by the next one, and a job that already saved its version does not render it again.
 
 ## Project structure
 
@@ -206,7 +210,7 @@ scripts/           demo footage generator, Whisper model download, Docker entryp
 ## Development
 
 ```bash
-pnpm test        # 51 tests: overlays, revisions, heuristics, tracking, speech, render + end-to-end workflow
+pnpm test        # unit tests, API and access tests, and real FFmpeg renders
 pnpm typecheck
 pnpm build
 pnpm demo:footage

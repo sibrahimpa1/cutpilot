@@ -1,7 +1,10 @@
+import { z } from "zod";
 import { createProject, listProjects, Mode } from "@cutpilot/core";
-import { fail, fileUrl, handle, ok } from "@/lib/server";
+import { body, fileUrl, handle, ok } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
+
+const Body = z.object({ mode: Mode, name: z.string().trim().max(120).default(""), brief: z.string().max(4000).default("") });
 
 export async function GET() {
   return handle(() =>
@@ -27,11 +30,8 @@ export async function GET() {
 
 export async function POST(req: Request) {
   return handle(async () => {
-    const body = await req.json().catch(() => ({}));
-    const mode = Mode.safeParse(body.mode);
-    if (!mode.success) return fail("mode must be 'edit' or 'generate'");
-    const name = String(body.name ?? "").trim() || (mode.data === "edit" ? "Untitled edit" : "Untitled video");
-    const p = createProject({ name, mode: mode.data, brief: String(body.brief ?? "") });
+    const b = await body(req, Body);
+    const p = createProject({ name: b.name || (b.mode === "edit" ? "Untitled edit" : "Untitled video"), mode: b.mode, brief: b.brief });
     return ok({ id: p.id }, { status: 201 });
   });
 }

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "../config";
 import { extractAudio, ffmpeg, probe, run, toWav } from "../media/ffmpeg";
+import { request } from "../net";
 import type { Word } from "../types";
 
 export function commandExists(cmd: string): boolean {
@@ -25,11 +26,18 @@ async function finish(tmp: string, outWav: string, signal?: AbortSignal) {
   return { path: outWav, duration: (await probe(outWav)).duration };
 }
 
+function textFile(text: string, outWav: string) {
+  const file = outWav.replace(/\.wav$/, ".txt");
+  writeFileSync(file, text);
+  return file;
+}
+
 export const macSay: TTSProvider = {
   id: "macOS say",
   async synth(text, outWav, signal) {
     const tmp = outWav.replace(/\.wav$/, ".aiff");
-    await run("say", ["-v", config.sayVoice, "-r", "185", "-o", tmp, text], { signal });
+    // The text goes in through a file: as an argument, a line starting with "-f" would be read as an option.
+    await run("say", ["-v", config.sayVoice, "-r", "185", "-o", tmp, "-f", textFile(text, outWav)], { signal });
     return finish(tmp, outWav, signal);
   },
 };
@@ -38,7 +46,7 @@ export const espeak: TTSProvider = {
   id: "espeak-ng",
   async synth(text, outWav, signal) {
     const tmp = outWav.replace(/\.wav$/, ".raw.wav");
-    await run("espeak-ng", ["-s", "165", "-w", tmp, text], { signal });
+    await run("espeak-ng", ["-s", "165", "-w", tmp, "-f", textFile(text, outWav)], { signal });
     return finish(tmp, outWav, signal);
   },
 };
@@ -57,12 +65,11 @@ export function openaiTTS(apiKey: string): TTSProvider {
   return {
     id: "OpenAI gpt-4o-mini-tts",
     async synth(text, outWav, signal) {
-      const res = await fetch("https://api.openai.com/v1/audio/speech", {
+      const res = await request("https://api.openai.com/v1/audio/speech", {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: process.env.OPENAI_TTS_VOICE ?? "alloy", input: text, response_format: "wav" }),
-        signal,
-      });
+      }, { signal });
       if (!res.ok) throw new Error(`OpenAI TTS ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const tmp = outWav.replace(/\.wav$/, ".openai.wav");
       writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
@@ -75,12 +82,11 @@ export function elevenlabsTTS(apiKey: string, voiceId: string): TTSProvider {
   return {
     id: "ElevenLabs",
     async synth(text, outWav, signal) {
-      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+      const res = await request(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
         method: "POST",
         headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
         body: JSON.stringify({ text, model_id: process.env.ELEVENLABS_MODEL ?? "eleven_multilingual_v2" }),
-        signal,
-      });
+      }, { signal });
       if (!res.ok) throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const tmp = outWav.replace(/\.wav$/, ".mp3");
       writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
@@ -138,12 +144,11 @@ export function openaiSTT(apiKey: string): STTProvider {
       form.append("model", "whisper-1");
       form.append("response_format", "verbose_json");
       form.append("timestamp_granularities[]", "word");
-      const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      const res = await request("https://api.openai.com/v1/audio/transcriptions", {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}` },
         body: form,
-        signal,
-      });
+      }, { signal, timeoutMs: 10 * 60_000 });
       if (!res.ok) throw new Error(`OpenAI STT ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const j: any = await res.json();
       // Word tokens carry no punctuation; restore it from the full text so sentence splitting works.

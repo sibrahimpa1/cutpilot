@@ -14,6 +14,8 @@ export type RunOptions = {
   onTime?: (seconds: number) => void;
   /** Return stdout as a Buffer (for raw frames). */
   binary?: boolean;
+  /** Kill the process after this long. */
+  timeoutMs?: number;
 };
 
 export async function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<{ stdout: Buffer; stderr: string }> {
@@ -24,6 +26,8 @@ export async function run(cmd: string, args: string[], opts: RunOptions = {}): P
     let err = "";
     let progressBuf = "";
     const onAbort = () => child.kill("SIGKILL");
+    let timedOut = false;
+    const timer = opts.timeoutMs ? setTimeout(() => ((timedOut = true), child.kill("SIGKILL")), opts.timeoutMs) : null;
     opts.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.on("data", (d: Buffer) => {
       if (opts.onTime) {
@@ -42,12 +46,15 @@ export async function run(cmd: string, args: string[], opts: RunOptions = {}): P
       if (err.length > 200_000) err = err.slice(-100_000);
     });
     child.on("error", (e) => {
+      if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
       reject(new Error(`${cmd} failed to start: ${e.message}. Is it installed and on PATH?`));
     });
     child.on("close", (code) => {
+      if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
       if (opts.signal?.aborted) return reject(new CancelledError());
+      if (timedOut) return reject(new Error(`${cmd} was stopped after ${Math.round(opts.timeoutMs! / 1000)} s`));
       if (code === 0) resolve({ stdout: Buffer.concat(out), stderr: err });
       else reject(new Error(`${cmd} exited with ${code}: ${err.split("\n").slice(-12).join("\n")}`));
     });
@@ -67,16 +74,27 @@ export type Probe = {
   fps: number | null;
 };
 
+/**
+ * Containers we accept. FFmpeg picks a demuxer from the bytes, not the name, and some of them
+ * (concat, HLS, DASH, image sequences) open other files or URLs. A text file called clip.mp4
+ * must not be able to pull something else off this machine into a video.
+ */
+const CONTAINERS = "mov,matroska,webm,avi,mpegts,mp3,wav,aac,ogg,flac,aiff,png_pipe,jpeg_pipe,webp_pipe";
+
 export async function probe(file: string): Promise<Probe> {
   const { stdout } = await run(config.ffprobe, [
     "-v",
     "error",
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    CONTAINERS,
     "-print_format",
     "json",
     "-show_format",
     "-show_streams",
     file,
-  ]);
+  ], { timeoutMs: 60_000 });
   const j = JSON.parse(stdout.toString());
   const v = (j.streams ?? []).find((s: any) => s.codec_type === "video" && s.disposition?.attached_pic !== 1);
   const a = (j.streams ?? []).find((s: any) => s.codec_type === "audio");
@@ -109,7 +127,7 @@ export async function extractAudio(src: string, out: string, opts: { start?: num
 }
 
 export async function extractFrame(src: string, t: number, out: string, width = 480) {
-  await ffmpeg(["-ss", String(Math.max(0, t)), "-i", src, "-frames:v", "1", "-vf", `scale=${width}:-2`, "-q:v", "4", out]);
+  await ffmpeg(["-ss", String(Math.max(0, t)), "-i", src, "-frames:v", "1", "-vf", `scale=${width}:-2`, "-q:v", "4", out], { timeoutMs: 30_000 });
   return out;
 }
 

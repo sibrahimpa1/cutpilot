@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { renameSync, statSync } from "node:fs";
 import path from "node:path";
 import { ASPECT_SIZE, clipDuration, clipStarts, timelineDuration, transitionOverlap, type Clip, type CropKeyframe, type Timeline } from "../types";
 import { extractFrame, ffmpeg, probe } from "./ffmpeg";
@@ -223,7 +223,9 @@ export async function renderTimeline(
   const total = timelineDuration(t);
   opts.onProgress?.(0.02, "Drawing captions and titles");
   const overlay = writeOverlayTrack(t, total, dir);
-  const out = path.join(dir, opts.fileName ?? "video.mp4");
+  const final = path.join(dir, opts.fileName ?? "video.mp4");
+  // Encode next to the final name and move it in place, so a half-written MP4 is never picked up.
+  const out = final.replace(/\.mp4$/, ".part.mp4");
   const plan = buildRenderPlan(t, sources, out, { overlayList: overlay?.listPath ?? null });
   opts.onProgress?.(0.05, `Encoding ${total.toFixed(1)}s with FFmpeg`);
   await ffmpeg(plan.args, {
@@ -232,15 +234,17 @@ export async function renderTimeline(
     onTime: (s) => opts.onProgress?.(0.05 + 0.9 * Math.min(1, s / total), `Encoding ${s.toFixed(1)}/${total.toFixed(1)}s`),
   });
   const p = await probe(out);
-  const thumb = path.join(dir, path.basename(out, ".mp4") + ".jpg");
+  const thumb = path.join(dir, path.basename(final, ".mp4") + ".jpg");
   await extractFrame(out, Math.min(p.duration * 0.3, 3), thumb, 640);
+  const sizeBytes = statSync(out).size;
+  renameSync(out, final);
   return {
-    path: out,
+    path: final,
     thumb,
     duration: p.duration,
     width: p.width ?? 0,
     height: p.height ?? 0,
-    sizeBytes: statSync(out).size,
+    sizeBytes,
     renderMs: Date.now() - started,
     overlayFrames: overlay?.count ?? 0,
   };

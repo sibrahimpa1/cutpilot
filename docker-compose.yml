@@ -3,7 +3,8 @@ services:
   web:
     build: .
     ports:
-      - "3210:3210"
+      # This computer only. To open it to a network, set CUTPILOT_TOKEN in .env and change this to "3210:3210".
+      - "127.0.0.1:3210:3210"
     env_file:
       - path: .env
         required: false
@@ -15,7 +16,11 @@ services:
 
   worker:
     build: .
-    command: ["pnpm", "--filter", "@cutpilot/worker", "start"]
+    command: ["worker"]
+    # Time to stop FFmpeg and hand the job back to the queue.
+    stop_grace_period: 20s
+    healthcheck:
+      disable: true
     env_file:
       - path: .env
         required: false

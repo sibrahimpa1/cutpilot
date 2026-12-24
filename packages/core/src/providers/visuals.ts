@@ -2,7 +2,10 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { writeSceneCard } from "../media/generate";
 import { probe } from "../media/ffmpeg";
-import { awaitVideo, openrouterImage, submitVideo } from "./openrouter";
+import { callKey, paid, PRICES } from "../budget";
+import { config } from "../config";
+import { UserError } from "../errors";
+import { awaitVideo, openrouterImage, pickDuration, submitVideo } from "./openrouter";
 import { download, request } from "../net";
 import { ASPECT_SIZE, type Aspect } from "../types";
 
@@ -17,13 +20,15 @@ export type BatchOptions = {
   signal?: AbortSignal;
   onProgress?: (done: number, total: number, msg: string) => void;
   log?: (action: string, detail: string) => void;
-  spend?: (usd: number, what: string) => void;
+  pollMs?: number;
 };
 
 export interface VisualsProvider {
   id: string;
   get(prompt: string, index: number, aspect: Aspect, dir: string, signal?: AbortSignal): Promise<Visual>;
   /** Providers that need the whole shot list at once (for a consistent subject across shots). */
+  /** What `getAll` would buy, with estimates and cache keys. Free providers leave it out. */
+  plan?(shots: ShotRequest[], aspect: Aspect, opts: Pick<BatchOptions, "subject" | "look" | "resolution" | "audio">): ShotPlan[];
   getAll?(shots: ShotRequest[], aspect: Aspect, dir: string, opts: BatchOptions): Promise<Visual[]>;
 }
 
@@ -76,101 +81,131 @@ export function openaiVisuals(apiKey: string): VisualsProvider {
   return {
     id: "OpenAI gpt-image-1",
     async get(prompt, index, aspect, dir, signal) {
-      const res = await request("https://api.openai.com/v1/images/generations", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "gpt-image-1", prompt: `${prompt}. Photorealistic, cinematic light, no text.`, size: size(aspect), n: 1 }),
-      }, { signal, timeoutMs: 5 * 60_000 });
-      if (!res.ok) throw new Error(`OpenAI images ${res.status}: ${(await res.text()).slice(0, 300)}`);
-      const j: any = await res.json();
-      const out = path.join(dir, `scene_${index}.png`);
-      writeFileSync(out, Buffer.from(j.data[0].b64_json, "base64"));
-      return { path: out, kind: "image", credit: "Generated with gpt-image-1" };
+      const { file } = await paid({
+        kind: "image",
+        model: "gpt-image-1",
+        key: callKey("image", "gpt-image-1", prompt, aspect),
+        estimate: PRICES.image,
+        out: path.join(dir, `scene_${index}.png`),
+        async run({ file }) {
+          const res = await request("https://api.openai.com/v1/images/generations", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ model: "gpt-image-1", prompt: `${prompt}. Photorealistic, cinematic light, no text.`, size: size(aspect), n: 1 }),
+          }, { signal, timeoutMs: 5 * 60_000 });
+          if (!res.ok) throw Object.assign(new Error(`OpenAI images ${res.status}: ${(await res.text()).slice(0, 300)}`), { notBilled: res.status < 500 });
+          const j: any = await res.json();
+          writeFileSync(file, Buffer.from(j.data[0].b64_json, "base64"));
+          return null;
+        },
+      });
+      return { path: file, kind: "image", credit: "Generated with gpt-image-1" };
     },
   };
 }
 
+const LOOK = "photorealistic, cinematic, natural light, shot on a cinema camera, shallow depth of field";
+
+type Step = { kind: "image" | "video"; key: string; prompt: string; estimate: number };
+export type ShotPlan = { shot: number; seconds: number; frame: Step; video: Step | null };
+
+/**
+ * Everything a shot list will buy, before any of it is bought. Each step's key covers all that shapes it,
+ * including the frame it is made from, so changing one shot only invalidates that shot.
+ */
+export function planShots(shots: ShotRequest[], aspect: Aspect, mode: "video" | "image", o: Pick<BatchOptions, "subject" | "look" | "resolution" | "audio">): ShotPlan[] {
+  const look = o.look || LOOK;
+  const frameAspect: Aspect = aspect === "1:1" ? "16:9" : aspect;
+  const subject = o.subject ? `${o.subject}. ` : "";
+  const image = config.openrouterImageModel;
+  const video = config.openrouterVideoModel;
+  const heroPrompt = `${subject}${shots[0]?.visual}. ${look}. Photorealistic photograph, no text, no watermark.`;
+  const hero = callKey("image", image, heroPrompt, frameAspect);
+  return shots.map((s, i) => {
+    const prompt =
+      i === 0
+        ? heroPrompt
+        : `${subject}Keep the exact same ${o.subject ? "subject" : "main subject"} as in the reference image (same model, colour and details). New shot: ${s.visual}. ${look}. Photorealistic photograph, no text, no watermark.`;
+    const frame: Step = { kind: "image", prompt, estimate: PRICES.image, key: i === 0 ? hero : callKey("image", image, prompt, frameAspect, hero) };
+    const seconds = Math.ceil(s.seconds);
+    const motion = `${s.visual}. ${look}. Realistic motion and physics, smooth camera movement, natural ambient sound. No text, no captions, no music.`;
+    return {
+      shot: i,
+      seconds,
+      frame,
+      video: mode === "image" ? null : { kind: "video", prompt: motion, estimate: videoEstimate(seconds), key: callKey("video", video, motion, seconds, frameAspect, o.resolution, o.audio, frame.key) },
+    };
+  });
+}
+
+/** Video models sell fixed lengths, so the estimate rounds up to the next one. */
+const videoEstimate = (seconds: number) => pickDuration(seconds, [4, 6, 8]) * PRICES.videoSecond;
+
 /**
  * Photoreal AI footage through OpenRouter.
- *  1. A "hero" frame of the subject is generated once.
- *  2. Each shot's first frame is generated with the hero frame as a reference, so the
- *     same car / person / place appears in every shot.
- *  3. Every first frame is animated by a video model (Veo by default, with native sound).
- * All video jobs run in parallel. In "image" mode it stops after step 2 (stills + Ken Burns).
+ *  1. The first shot's frame is generated once and serves as the reference for the subject.
+ *  2. Each other shot's first frame is generated from that reference, so the same person, object or
+ *     place appears in every shot.
+ *  3. Every first frame is animated by a video model (with native sound).
+ * Video jobs run in parallel. In "image" mode it stops after step 2 (stills with a slow move).
  */
 export function openrouterVisuals(key: string, mode: "video" | "image"): VisualsProvider {
-  const still = async (prompt: string, index: number, aspect: Aspect, dir: string, signal?: AbortSignal) => {
-    const out = path.join(dir, `frame_${index}.jpg`);
-    await openrouterImage(key, prompt, aspect, out, { signal });
-    return { path: out, kind: "image" as const };
-  };
   return {
     id: mode === "video" ? "OpenRouter AI video" : "OpenRouter AI images",
-    get: still,
+    async get(prompt, index, aspect, dir, signal) {
+      const out = path.join(dir, `frame_${index}.jpg`);
+      return { path: await openrouterImage(key, prompt, aspect, out, { signal, cacheKey: callKey("image", config.openrouterImageModel, prompt, aspect) }), kind: "image" };
+    },
+    plan: (shots, aspect, o) => planShots(shots, aspect, mode, o),
     async getAll(shots, aspect, dir, o) {
-      const total = shots.length * (mode === "video" ? 2 : 1) + 1;
+      const plan = planShots(shots, aspect, mode, o);
+      const total = shots.length * (mode === "video" ? 2 : 1);
+      const frameAspect: Aspect = aspect === "1:1" ? "16:9" : aspect;
       let done = 0;
       const tick = (msg: string) => o.onProgress?.(++done, total, msg);
-      const look = o.look || "photorealistic, cinematic, natural light, shot on a cinema camera, shallow depth of field";
-      const frameAspect: Aspect = aspect === "1:1" ? "16:9" : aspect;
-      const subject = o.subject ? `${o.subject}. ` : "";
-
-      const hero = path.join(dir, "hero.jpg");
-      await openrouterImage(key, `${subject}${shots[0].visual}. ${look}. Photorealistic photograph, no text, no watermark.`, frameAspect, hero, {
-        signal: o.signal,
-        spend: o.spend,
-      });
-      tick("Hero frame");
 
       const frames: string[] = [];
-      for (let i = 0; i < shots.length; i++) {
-        if (i === 0) {
-          frames.push(hero);
-          continue;
-        }
-        const out = path.join(dir, `frame_${i}.jpg`);
-        await openrouterImage(
-          key,
-          `${subject}Keep the exact same ${o.subject ? "subject" : "main subject"} as in the reference image (same model, colour and details). New shot: ${shots[i].visual}. ${look}. Photorealistic photograph, no text, no watermark.`,
-          frameAspect,
-          out,
-          { references: [hero], signal: o.signal, spend: o.spend },
+      for (const p of plan) {
+        const out = path.join(dir, `frame_${p.shot}.jpg`);
+        frames.push(
+          await openrouterImage(key, p.frame.prompt, frameAspect, out, { references: p.shot ? [frames[0]] : [], cacheKey: p.frame.key, what: `frame for shot ${p.shot + 1}`, signal: o.signal }),
         );
-        frames.push(out);
-        tick(`First frame ${i + 1}/${shots.length}`);
+        tick(`First frame ${p.shot + 1}/${shots.length}`);
       }
-      if (mode === "image") return frames.map((p) => ({ path: p, kind: "image" as const, credit: "AI image via OpenRouter" }));
+      const still = (i: number) => ({ path: frames[i], kind: "image" as const, credit: "AI image via OpenRouter" });
+      if (mode === "image") return frames.map((_, i) => still(i));
 
-      const jobs = await Promise.all(
-        shots.map((s, i) =>
-          submitVideo(key, {
-            prompt: `${s.visual}. ${look}. Realistic motion and physics, smooth camera movement, natural ambient sound. No text, no captions, no music.`,
-            seconds: s.seconds,
-            aspect: frameAspect,
-            resolution: o.resolution,
-            firstFrame: frames[i],
-            audio: o.audio,
-            signal: o.signal,
-          }),
-        ),
-      );
-      o.log?.("Submitted video jobs", jobs.map((j, i) => `shot ${i + 1}: ${j.seconds}s on ${j.model}`).join("; "));
-      const results = await Promise.all(
-        jobs.map(async (job, i) => {
-          const out = path.join(dir, `shot_${i}.mp4`);
+      return Promise.all(
+        plan.map(async ({ shot, seconds, video }) => {
+          const model = config.openrouterVideoModel;
           try {
-            await awaitVideo(key, job, out, o.signal, o.spend);
-            tick(`Shot ${i + 1}/${shots.length} rendered`);
-            return { path: out, kind: "video" as const, duration: (await probe(out)).duration, credit: `AI video (${job.model})` };
+            const { file, cached } = await paid({
+              kind: "video",
+              model,
+              key: video!.key,
+              estimate: video!.estimate,
+              what: `video for shot ${shot + 1}`,
+              out: path.join(dir, `shot_${shot}.mp4`),
+              async run({ file, externalId, submitted }) {
+                const job = externalId
+                  ? { id: externalId, model, seconds }
+                  : await submitVideo(key, { prompt: video!.prompt, seconds, aspect: frameAspect, resolution: o.resolution, firstFrame: frames[shot], audio: o.audio, signal: o.signal });
+                submitted(job.id);
+                o.log?.(externalId ? "Picked up a running video job" : "Submitted video job", `Shot ${shot + 1}: ${job.seconds} s on ${model}`);
+                return awaitVideo(key, job, file, o.signal, o.pollMs);
+              },
+            });
+            tick(`Shot ${shot + 1}/${shots.length} ${cached ? "reused" : "rendered"}`);
+            return { path: file, kind: "video" as const, duration: (await probe(file)).duration, credit: `AI video (${model})` };
           } catch (e: any) {
-            if (o.signal?.aborted) throw e;
-            o.log?.("Video shot failed, using its still frame", `Shot ${i + 1}: ${e.message}`);
-            tick(`Shot ${i + 1} fell back to a still`);
-            return { path: frames[i], kind: "image" as const, credit: "AI image via OpenRouter" };
+            // The spending cap and a cancel stop the run. A shot the model could not make falls back to its frame.
+            if (o.signal?.aborted || e instanceof UserError) throw e;
+            o.log?.("Video shot failed, using its still frame", `Shot ${shot + 1}: ${e.message}`);
+            tick(`Shot ${shot + 1} fell back to a still`);
+            return still(shot);
           }
         }),
       );
-      return results;
     },
   };
 }

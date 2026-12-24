@@ -1,7 +1,9 @@
 import { renameSync, statSync } from "node:fs";
 import path from "node:path";
-import { ASPECT_SIZE, clipDuration, clipStarts, timelineDuration, transitionOverlap, type Clip, type CropKeyframe, type Timeline } from "../types";
+import { placeCutaways } from "../edit/anchors";
+import { ASPECT_SIZE, clipDuration, clipStarts, joinOverlaps, timelineDuration, type Clip, type CropKeyframe, type Timeline } from "../types";
 import { extractFrame, ffmpeg, probe } from "./ffmpeg";
+import { setLoudness } from "./measure";
 import { writeOverlayTrack } from "./overlays";
 
 export type SourceInfo = { width: number; height: number; hasAudio: boolean };
@@ -23,10 +25,14 @@ export function cropCenterExpr(kf: CropKeyframe[]): string {
   return expr;
 }
 
+/** A punch-in keeps more of the top of the frame, where faces are. */
+export const PUNCH_IN_Y = 0.35;
+
 /** Video filter chain that turns one source clip into a W×H, 30 fps, yuv420p stream. */
 export function clipVideoFilter(c: Clip, src: SourceInfo | null, W: number, H: number, fps: number): string {
   const D = r3(clipDuration(c));
-  const tail = `setsar=1,format=yuv420p,fps=${fps},tpad=stop_mode=clone:stop_duration=1,trim=duration=${D},setpts=PTS-STARTPTS,settb=AVTB`;
+  const zoom = c.zoom && c.zoom > 1 ? `crop=w=iw/${r3(c.zoom)}:h=ih/${r3(c.zoom)}:x=(iw-ow)/2:y=(ih-oh)*${PUNCH_IN_Y},scale=${W}:${H},` : "";
+  const tail = `${zoom}setsar=1,format=yuv420p,fps=${fps},tpad=stop_mode=clone:stop_duration=1,trim=duration=${D},setpts=PTS-STARTPTS,settb=AVTB`;
   if (c.kind === "image") {
     if (c.kenBurns) {
       const F = Math.max(1, Math.round(clipDuration(c) * fps));
@@ -43,7 +49,7 @@ export function clipVideoFilter(c: Clip, src: SourceInfo | null, W: number, H: n
   if (srcAspect > dstAspect * 1.01) {
     // Wider than the target (e.g. 16:9 → 9:16): crop width, following the subject.
     const cw = Math.min(sw, Math.round((sh * dstAspect) / 2) * 2);
-    const cx = c.crop?.length ? cropCenterExpr(c.crop) : "0.5";
+    const cx = c.cx != null ? String(r3(c.cx)) : c.crop?.length ? cropCenterExpr(c.crop) : "0.5";
     return `crop=w=${cw}:h=${sh}:x='max(0,min(iw-ow,(${cx})*iw-ow/2))':y=0,scale=${W}:${H},${tail}`;
   }
   if (srcAspect < dstAspect / 1.3) {
@@ -91,10 +97,13 @@ export function buildRenderPlan(
 
     // Audio for this clip: a voiceover (optionally over the clip's own sound), its own track, or silence.
     const norm = `aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo`;
-    const fit = `apad=whole_dur=${D},atrim=0:${D},asetpts=PTS-STARTPTS`;
+    const gain = c.gain != null && c.gain !== 1 ? `volume=${r3(c.gain)},` : "";
+    const fit = `${gain}apad=whole_dur=${D},atrim=0:${D},asetpts=PTS-STARTPTS`;
     const ownAudio = c.kind === "video" && src?.hasAudio && !c.muted;
     if (c.audioSrc) {
       const aIdx = input++;
+      // The voice runs on the clip's own clock: a trimmed or split clip starts partway into the take.
+      if (c.in > 0) args.push("-ss", String(r3(c.in)));
       args.push("-i", c.audioSrc);
       if (c.kind === "video" && src?.hasAudio && (c.ambience ?? 0) > 0) {
         filters.push(`[${vIdx}:a]${norm},volume=${c.ambience}[amb${i}]`);
@@ -113,17 +122,22 @@ export function buildRenderPlan(
     pairs.push(`[v${i}][a${i}]`);
   });
 
-  const overlap = transitionOverlap(t);
-  if (overlap > 0) {
-    // Crossfades: chain xfade/acrossfade, each starting where the next clip begins.
+  const overlaps = joinOverlaps(t);
+  if (overlaps.some((o) => o > 0)) {
+    // Join one clip at a time: a crossfade where there is an overlap, a plain cut where there is none.
     const starts = clipStarts(t);
     let pv = "v0";
     let pa = "a0";
     for (let i = 1; i < t.clips.length; i++) {
       const nv = i === t.clips.length - 1 ? "cv" : `xv${i}`;
       const na = i === t.clips.length - 1 ? "ca" : `xa${i}`;
-      filters.push(`[${pv}][v${i}]xfade=transition=fade:duration=${r3(overlap)}:offset=${r3(starts[i])}[${nv}]`);
-      filters.push(`[${pa}][a${i}]acrossfade=d=${r3(overlap)}:c1=tri:c2=tri[${na}]`);
+      const o = r3(overlaps[i]);
+      if (o > 0) {
+        filters.push(`[${pv}][v${i}]xfade=transition=fade:duration=${o}:offset=${r3(starts[i])}[${nv}]`);
+        filters.push(`[${pa}][a${i}]acrossfade=d=${o}:c1=tri:c2=tri[${na}]`);
+      } else {
+        filters.push(`[${pv}][${pa}][v${i}][a${i}]concat=n=2:v=1:a=1[j${i}][${na}]`, `[j${i}]fps=${fps},settb=AVTB[${nv}]`);
+      }
       pv = nv;
       pa = na;
     }
@@ -132,11 +146,22 @@ export function buildRenderPlan(
   }
 
   let v = "cv";
+  placeCutaways(t).forEach((c, i) => {
+    const D = r3(c.end - c.start);
+    const idx = input++;
+    if (c.kind === "image") args.push("-loop", "1", "-framerate", String(fps), "-t", String(D), "-i", c.src);
+    else args.push("-ss", String(r3(c.in)), "-t", String(D), "-i", c.src);
+    filters.push(
+      `[${idx}:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,format=yuv420p,fps=${fps},setpts=PTS-STARTPTS+${r3(c.start)}/TB[k${i}]`,
+      `[${v}][k${i}]overlay=0:0:eof_action=pass:enable='between(t,${r3(c.start)},${r3(c.end)})'[kv${i}]`,
+    );
+    v = `kv${i}`;
+  });
   if (opts.overlayList) {
     const oIdx = input++;
     args.push("-f", "concat", "-safe", "0", "-i", opts.overlayList);
     filters.push(`[${oIdx}:v]format=rgba,fps=${fps},setpts=PTS-STARTPTS[ov]`);
-    filters.push(`[cv][ov]overlay=0:0:eof_action=pass:format=auto[cvo]`);
+    filters.push(`[${v}][ov]overlay=0:0:eof_action=pass:format=auto[cvo]`);
     v = "cvo";
   }
   const T = r3(total);
@@ -162,7 +187,7 @@ export function buildRenderPlan(
     }
     a = "am";
   }
-  filters.push(`[${a}]afade=t=in:d=0.15,afade=t=out:st=${fadeOut}:d=0.35,alimiter=limit=0.95[aout]`);
+  filters.push(`[${a}]afade=t=in:d=0.15,afade=t=out:st=${fadeOut}:d=0.35,alimiter=limit=0.89:level=false[aout]`);
 
   args.push(
     "-filter_complex",
@@ -233,6 +258,11 @@ export async function renderTimeline(
     signal: opts.signal,
     onTime: (s) => opts.onProgress?.(0.05 + 0.9 * Math.min(1, s / total), `Encoding ${s.toFixed(1)}/${total.toFixed(1)}s`),
   });
+  overlay?.remove();
+  if (t.loudness != null) {
+    opts.onProgress?.(0.96, `Setting loudness to ${t.loudness} LUFS`);
+    await setLoudness(out, t.loudness, opts.signal);
+  }
   const p = await probe(out);
   const thumb = path.join(dir, path.basename(final, ".mp4") + ".jpg");
   await extractFrame(out, Math.min(p.duration * 0.3, 3), thumb, 640);

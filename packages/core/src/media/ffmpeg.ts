@@ -72,6 +72,8 @@ export type Probe = {
   hasVideo: boolean;
   hasAudio: boolean;
   fps: number | null;
+  videoDuration: number | null;
+  audioDuration: number | null;
 };
 
 /**
@@ -113,6 +115,8 @@ export async function probe(file: string): Promise<Probe> {
     hasVideo: !!v,
     hasAudio: !!a,
     fps,
+    videoDuration: v?.duration ? Number(v.duration) : null,
+    audioDuration: a?.duration ? Number(a.duration) : null,
   };
 }
 
@@ -140,4 +144,21 @@ export async function toWav(src: string, out: string, signal?: AbortSignal) {
 /** Path for use inside a filtergraph / concat list (quotes escaped). */
 export function concatQuote(p: string) {
   return `'${p.replace(/'/g, "'\\''")}'`;
+}
+
+export const PEAKS_PER_SECOND = 20;
+
+/** Loudest sample in every 1/20 s, 0..255. */
+export async function audioPeaks(src: string): Promise<Uint8Array> {
+  const rate = 4000;
+  const step = rate / PEAKS_PER_SECOND;
+  // 8-bit mono at 4 kHz: about 14 MB for an hour.
+  const { stdout } = await run(config.ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", src, "-vn", "-ac", "1", "-ar", String(rate), "-c:a", "pcm_u8", "-f", "u8", "-"], { timeoutMs: 5 * 60_000 });
+  const out = new Uint8Array(Math.ceil(stdout.length / step));
+  for (let i = 0; i < stdout.length; i++) {
+    const v = Math.min(255, Math.abs(stdout[i] - 128) * 2);
+    const k = Math.floor(i / step);
+    if (v > out[k]) out[k] = v;
+  }
+  return out;
 }

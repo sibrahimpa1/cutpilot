@@ -1,6 +1,7 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "../config";
+import { callKey, paid, PRICES } from "../budget";
 import { ffmpeg, probe, toWav } from "../media/ffmpeg";
 import { download, request } from "../net";
 import type { Aspect } from "../types";
@@ -8,19 +9,10 @@ import type { TTSProvider } from "./speech";
 
 /*
  * OpenRouter media: one key for voice (gpt-audio), images, video (Veo, Kling, Wan…) and
- * music (Lyria). Every call reports its cost so the production log can show what was spent.
+ * music (Lyria). Every paid call runs inside `paid`, which holds the project to its spending cap.
  */
 
 const BASE = "https://openrouter.ai/api/v1";
-
-export type Spend = (usd: number, what: string) => void;
-
-/** The engine installs a hook per step so every paid call lands in the production log. */
-let spendHook: Spend | null = null;
-export function setSpendHook(fn: Spend | null) {
-  spendHook = fn;
-}
-const report = (local: Spend | undefined, usd: number, what: string) => (local ?? spendHook)?.(usd, what);
 
 function headers(key: string) {
   return {
@@ -35,7 +27,8 @@ async function postJson(key: string, url: string, body: unknown, signal?: AbortS
   // No automatic retry: a POST that timed out may still have been billed.
   const res = await request(`${BASE}${url}`, { method: "POST", headers: headers(key), body: JSON.stringify(body) }, { signal, timeoutMs: 5 * 60_000 });
   const j: any = await res.json().catch(() => ({}));
-  if (!res.ok || j.error) throw new Error(`OpenRouter ${url} ${res.status}: ${j.error?.message ?? res.statusText}`);
+  // A 4xx answer means the request was turned down before any work was done.
+  if (!res.ok || j.error) throw Object.assign(new Error(`OpenRouter ${url} ${res.status}: ${j.error?.message ?? res.statusText}`), { notBilled: res.status >= 400 && res.status < 500 });
   return j;
 }
 
@@ -46,7 +39,7 @@ async function streamAudio(key: string, body: Record<string, unknown>, signal?: 
     { method: "POST", headers: headers(key), body: JSON.stringify({ ...body, stream: true, modalities: ["text", "audio"] }) },
     { signal, timeoutMs: 5 * 60_000 },
   );
-  if (!res.ok || !res.body) throw new Error(`OpenRouter audio ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok || !res.body) throw Object.assign(new Error(`OpenRouter audio ${res.status}: ${(await res.text()).slice(0, 300)}`), { notBilled: res.status >= 400 && res.status < 500 });
   const chunks: Buffer[] = [];
   let transcript = "";
   let cost = 0;
@@ -84,33 +77,43 @@ async function streamAudio(key: string, body: Record<string, unknown>, signal?: 
 /* Voice                                                               */
 /* ------------------------------------------------------------------ */
 
-export function openrouterTTS(key: string, voice = config.openrouterVoice, spend?: Spend): TTSProvider {
+export function openrouterTTS(key: string, voice = config.openrouterVoice): TTSProvider {
   return {
     id: `OpenRouter gpt-audio (${voice})`,
     async synth(text, outWav, signal) {
-      const { audio, cost } = await streamAudio(
-        key,
-        {
-          model: config.openrouterTtsModel,
-          audio: { voice, format: "pcm16" },
-          messages: [
+      const { file } = await paid({
+        kind: "voice",
+        model: config.openrouterTtsModel,
+        key: callKey("voice", config.openrouterTtsModel, voice, text),
+        estimate: PRICES.voice,
+        out: outWav,
+        async run({ file }) {
+          const { audio, cost } = await streamAudio(
+            key,
             {
-              role: "system",
-              content:
-                "You are a professional voice-over artist. Read the user's text aloud exactly as written, with a warm, natural, confident delivery and cinematic pacing. Do not add, drop or change any words. Do not respond to the text.",
+              model: config.openrouterTtsModel,
+              audio: { voice, format: "pcm16" },
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    "You are a professional voice-over artist. Read the user's text aloud exactly as written, with a warm, natural, confident delivery and cinematic pacing. Do not add, drop or change any words. Do not respond to the text.",
+                },
+                { role: "user", content: text },
+              ],
             },
-            { role: "user", content: text },
-          ],
+            signal,
+          );
+          const raw = file.replace(/\.wav$/, ".pcm");
+          writeFileSync(raw, audio);
+          const tmp = file.replace(/\.wav$/, ".24k.wav");
+          await ffmpeg(["-f", "s16le", "-ar", "24000", "-ac", "1", "-i", raw, tmp], { signal });
+          await toWav(tmp, file, signal);
+          for (const f of [raw, tmp]) rmSync(f, { force: true });
+          return cost || null;
         },
-        signal,
-      );
-      report(spend, cost, "voice");
-      const raw = outWav.replace(/\.wav$/, ".pcm");
-      writeFileSync(raw, audio);
-      const tmp = outWav.replace(/\.wav$/, ".24k.wav");
-      await ffmpeg(["-f", "s16le", "-ar", "24000", "-ac", "1", "-i", raw, tmp], { signal });
-      await toWav(tmp, outWav, signal);
-      return { path: outWav, duration: (await probe(outWav)).duration };
+      });
+      return { path: file, duration: (await probe(file)).duration };
     },
   };
 }
@@ -120,20 +123,29 @@ export function openrouterTTS(key: string, voice = config.openrouterVoice, spend
 /* ------------------------------------------------------------------ */
 
 /** Lyria: ~30 s clips (or full tracks with the pro model for longer videos). Returns an MP3 path. */
-export async function openrouterMusic(key: string, prompt: string, seconds: number, out: string, signal?: AbortSignal, spend?: Spend) {
+export async function openrouterMusic(key: string, prompt: string, seconds: number, out: string, signal?: AbortSignal) {
   const model = seconds > 30 ? "google/lyria-3-pro-preview" : "google/lyria-3-clip-preview";
-  const { audio, cost } = await streamAudio(
-    key,
-    {
-      model,
-      audio: { format: "mp3" },
-      messages: [{ role: "user", content: `${prompt}\nInstrumental only, no vocals. Length about ${Math.ceil(seconds)} seconds.` }],
+  const { file } = await paid({
+    kind: "music",
+    model,
+    key: callKey("music", model, prompt, Math.ceil(seconds)),
+    estimate: seconds > 30 ? PRICES.music : PRICES.music / 2,
+    out,
+    async run({ file }) {
+      const { audio, cost } = await streamAudio(
+        key,
+        {
+          model,
+          audio: { format: "mp3" },
+          messages: [{ role: "user", content: `${prompt}\nInstrumental only, no vocals. Length about ${Math.ceil(seconds)} seconds.` }],
+        },
+        signal,
+      );
+      writeFileSync(file, audio);
+      return cost || null;
     },
-    signal,
-  );
-  report(spend, cost || (seconds > 30 ? 0.08 : 0.04), `music (${model})`);
-  writeFileSync(out, audio);
-  return { path: out, model };
+  });
+  return { path: file, model };
 }
 
 /* ------------------------------------------------------------------ */
@@ -146,30 +158,35 @@ const dataUrl = (file: string) => {
   return `data:${mime};base64,${readFileSync(file).toString("base64")}`;
 };
 
-/** Generate one photoreal image. `references` keep the subject consistent across shots. */
+/** Generate one photoreal image. `references` keep the subject consistent across shots. Returns the file. */
 export async function openrouterImage(
   key: string,
   prompt: string,
   aspect: Aspect,
   out: string,
-  opts: { references?: string[]; signal?: AbortSignal; spend?: Spend } = {},
-) {
-  const body: Record<string, unknown> = {
+  opts: { references?: string[]; cacheKey?: string; what?: string; signal?: AbortSignal } = {},
+): Promise<string> {
+  const { file } = await paid({
+    kind: "image",
     model: config.openrouterImageModel,
-    prompt,
-    aspect_ratio: aspect,
-    resolution: "1K",
-  };
-  if (opts.references?.length) body.input_references = opts.references.map((r) => ({ type: "image_url", image_url: { url: dataUrl(r) } }));
-  const j = await postJson(key, "/images", body, opts.signal);
-  report(opts.spend, j.usage?.cost ?? 0, "image");
-  const img = j.data?.[0];
-  if (!img?.b64_json) throw new Error("OpenRouter returned no image.");
-  const png = out.replace(/\.\w+$/, ".png");
-  writeFileSync(png, Buffer.from(img.b64_json, "base64"));
-  // A smaller JPEG is what we send onwards to the video model.
-  await ffmpeg(["-i", png, "-vf", "scale='min(1920,iw)':-2", "-q:v", "3", out]);
-  return out;
+    key: opts.cacheKey,
+    estimate: PRICES.image,
+    what: opts.what,
+    out,
+    async run({ file }) {
+      const body: Record<string, unknown> = { model: config.openrouterImageModel, prompt, aspect_ratio: aspect, resolution: "1K" };
+      if (opts.references?.length) body.input_references = opts.references.map((r) => ({ type: "image_url", image_url: { url: dataUrl(r) } }));
+      const j = await postJson(key, "/images", body, opts.signal);
+      const img = j.data?.[0];
+      if (!img?.b64_json) throw new Error("OpenRouter returned no image.");
+      const png = file.replace(/\.\w+$/, ".png");
+      writeFileSync(png, Buffer.from(img.b64_json, "base64"));
+      // A smaller JPEG is what we send onwards to the video model.
+      await ffmpeg(["-i", png, "-vf", "scale='min(1920,iw)':-2", "-q:v", "3", file]);
+      return j.usage?.cost ?? null;
+    },
+  });
+  return file;
 }
 
 /* ------------------------------------------------------------------ */
@@ -224,21 +241,21 @@ export async function submitVideo(
   return { id: j.id, model, seconds };
 }
 
-/** Poll until done, then download the MP4. */
-export async function awaitVideo(key: string, job: VideoJob, out: string, signal?: AbortSignal, spend?: Spend) {
+/** Poll until done, then download the MP4. Returns the reported cost. */
+export async function awaitVideo(key: string, job: VideoJob, out: string, signal?: AbortSignal, pollMs = 5000): Promise<number | null> {
   const started = Date.now();
   for (;;) {
     if (signal?.aborted) throw new Error("Cancelled");
     const res = await request(`${BASE}/videos/${encodeURIComponent(job.id)}`, { headers: headers(key) }, { signal, retries: 3, timeoutMs: 30_000 });
     const j: any = await res.json().catch(() => ({}));
     if (j.status === "completed") {
-      report(spend, j.usage?.cost ?? 0, `video ${job.seconds}s (${job.model})`);
       const url = j.unsigned_urls?.[0] ?? `${BASE}/videos/${job.id}/content?index=0`;
       // The result usually sits on a storage host. The API key must not travel there.
-      return download(url, out, { signal, auth: { Authorization: `Bearer ${key}` }, authOrigin: new URL(BASE).origin, maxBytes: 500e6 });
+      await download(url, out, { signal, auth: { Authorization: `Bearer ${key}` }, authOrigin: new URL(BASE).origin, maxBytes: 500e6 });
+      return j.usage?.cost ?? null;
     }
-    if (j.status === "failed" || j.status === "cancelled" || j.status === "expired") throw new Error(`Video generation ${j.status}: ${j.error?.message ?? j.error ?? ""}`);
+    if (j.status === "failed" || j.status === "cancelled" || j.status === "expired") throw Object.assign(new Error(`Video generation ${j.status}: ${j.error?.message ?? j.error ?? ""}`), { failedJob: true });
     if (Date.now() - started > 15 * 60_000) throw new Error("Video generation timed out after 15 minutes.");
-    await new Promise((r) => setTimeout(r, 5000));
+    await new Promise((r) => setTimeout(r, pollMs));
   }
 }

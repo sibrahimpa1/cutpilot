@@ -3,7 +3,7 @@ import { loadEnv, makeDemoFootage } from "@cutpilot/core";
 
 loadEnv();
 makeDemoFootage(process.argv[2]).then(
-  (f) => console.log(`Demo footage: ${f}`),
+  (f) => console.log(`Demo footage: ${video}`),
   (e) => {
     console.error(e);
     process.exit(1);

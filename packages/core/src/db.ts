@@ -4,6 +4,7 @@ import { rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { dataDir } from "./config";
+import type { Measurement } from "./edit/checks";
 import { UserError } from "./errors";
 import type { Graph, Mode, Timeline, Transcript } from "./types";
 import { templateFor } from "./workflow/templates";
@@ -46,7 +47,7 @@ export function transaction<T>(fn: () => T, d = db()): T {
 let inTransaction = false;
 
 /** Each entry upgrades the schema by one version. Append only: old databases replay what they miss. */
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
@@ -139,6 +140,54 @@ const MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS assets_project ON assets(project_id);
     CREATE TABLE IF NOT EXISTS workers (owner TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
   `,
+  // The working edit with its history, suggestions waiting for a decision, file measurements, paid calls.
+  `
+    CREATE TABLE drafts (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      rev INTEGER NOT NULL,
+      pos INTEGER NOT NULL
+    );
+    CREATE TABLE draft_steps (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      n INTEGER NOT NULL,
+      label TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      timeline TEXT NOT NULL,
+      ts INTEGER NOT NULL,
+      PRIMARY KEY (project_id, n)
+    );
+    CREATE TABLE proposals (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      request TEXT NOT NULL,
+      planner TEXT NOT NULL,
+      note TEXT,
+      items TEXT NOT NULL,
+      applied TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'open',
+      job_id TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX proposals_project ON proposals(project_id, status);
+    CREATE TABLE provider_calls (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      model TEXT NOT NULL,
+      key TEXT NOT NULL,
+      status TEXT NOT NULL,
+      estimate REAL NOT NULL,
+      usd REAL,
+      external_id TEXT,
+      file TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX provider_calls_key ON provider_calls(project_id, key);
+    ALTER TABLE projects ADD COLUMN budget_usd REAL;
+    ALTER TABLE renders ADD COLUMN request_hash TEXT;
+    ALTER TABLE renders ADD COLUMN measurement TEXT;
+  `,
 ];
 
 function migrate(d: DatabaseSync) {
@@ -160,6 +209,8 @@ export type Project = {
   mode: Mode;
   brief: string;
   graphs: Record<Mode, Graph>;
+  /** Most this project may spend on paid media calls. null uses the default from the environment. */
+  budgetUsd: number | null;
   createdAt: number;
   updatedAt: number;
 };
@@ -171,6 +222,7 @@ function rowToProject(r: any): Project {
     mode: r.mode,
     brief: r.brief,
     graphs: JSON.parse(r.graphs),
+    budgetUsd: r.budget_usd,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -205,7 +257,7 @@ export function listProjects(): (Project & { latestRender: RenderRow | null })[]
   });
 }
 
-type ProjectPatch = Partial<Pick<Project, "name" | "mode" | "brief" | "graphs">>;
+type ProjectPatch = Partial<Pick<Project, "name" | "mode" | "brief" | "graphs" | "budgetUsd">>;
 
 /** Pass a function to change a project based on its current state without losing a concurrent update. */
 export function updateProject(id: string, patch: ProjectPatch | ((p: Project) => ProjectPatch)) {
@@ -214,8 +266,8 @@ export function updateProject(id: string, patch: ProjectPatch | ((p: Project) =>
     if (!p) throw new UserError("Project not found", 404);
     const next = { ...p, ...(typeof patch === "function" ? patch(p) : patch) };
     db()
-      .prepare(`UPDATE projects SET name=?, mode=?, brief=?, graphs=?, updated_at=? WHERE id=?`)
-      .run(next.name, next.mode, next.brief, JSON.stringify(next.graphs), now(), id);
+      .prepare(`UPDATE projects SET name=?, mode=?, brief=?, graphs=?, budget_usd=?, updated_at=? WHERE id=?`)
+      .run(next.name, next.mode, next.brief, JSON.stringify(next.graphs), next.budgetUsd, now(), id);
     return getProject(id)!;
   });
 }
@@ -380,7 +432,7 @@ export function upsertNodeRun(projectId: string, mode: Mode, nodeId: string, pat
 
 /* ------------------------------- jobs ------------------------------- */
 
-export type JobType = "run_workflow" | "revise";
+export type JobType = "run_workflow" | "revise" | "propose" | "render" | "frame" | "measure";
 export type JobStatus = "queued" | "running" | "done" | "error" | "cancelled";
 
 export type Job = {
@@ -514,6 +566,14 @@ export function updateJob(id: string, patch: Partial<Pick<Job, "status" | "progr
   });
 }
 
+/** Put a failed or cancelled job back in the queue as a new job. */
+export function retryJob(id: string): Job {
+  const j = getJob(id);
+  if (!j) throw new UserError("Job not found", 404);
+  if (j.status !== "error" && j.status !== "cancelled") throw new UserError("Only a failed or cancelled job can be retried.", 409);
+  return enqueueJob(j.projectId, j.type, j.payload);
+}
+
 export function requestCancel(id: string): boolean {
   return transaction(() => {
     const { changes } = db().prepare(`UPDATE jobs SET cancel_requested=1 WHERE id=? AND status IN ('queued','running')`).run(id);
@@ -540,6 +600,9 @@ export type RenderRow = {
   renderMs: number | null;
   jobId: string | null;
   timelineHash: string | null;
+  /** What was asked for, before subject tracking. The same request again reuses this file. */
+  requestHash: string | null;
+  measurement: Measurement | null;
   createdAt: number;
 };
 
@@ -560,6 +623,8 @@ function rowToRender(r: any): RenderRow {
     renderMs: r.render_ms,
     jobId: r.job_id,
     timelineHash: r.timeline_hash,
+    requestHash: r.request_hash,
+    measurement: json<Measurement>(r.measurement),
     createdAt: r.created_at,
   };
 }
@@ -569,11 +634,11 @@ export function nextRenderVersion(projectId: string): number {
   return (r.v ?? 0) + 1;
 }
 
-export function addRender(r: Omit<RenderRow, "createdAt">): RenderRow {
+export function addRender(r: Omit<RenderRow, "createdAt" | "requestHash" | "measurement"> & Partial<Pick<RenderRow, "requestHash" | "measurement">>): RenderRow {
   db()
     .prepare(
-      `INSERT INTO renders (id,project_id,version,label,mode,timeline,path,thumb,duration,width,height,size_bytes,render_ms,job_id,timeline_hash,created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO renders (id,project_id,version,label,mode,timeline,path,thumb,duration,width,height,size_bytes,render_ms,job_id,timeline_hash,request_hash,measurement,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       r.id,
@@ -591,6 +656,8 @@ export function addRender(r: Omit<RenderRow, "createdAt">): RenderRow {
       r.renderMs,
       r.jobId,
       r.timelineHash,
+      r.requestHash ?? null,
+      r.measurement ? JSON.stringify(r.measurement) : null,
       now(),
     );
   touchProject(r.projectId);
@@ -605,6 +672,15 @@ export function getRender(id: string): RenderRow | null {
 export function getRenderByJob(jobId: string): RenderRow | null {
   const r = db().prepare(`SELECT * FROM renders WHERE job_id=? ORDER BY version DESC LIMIT 1`).get(jobId);
   return r ? rowToRender(r) : null;
+}
+
+export function findRender(projectId: string, requestHash: string): RenderRow | null {
+  const r = db().prepare(`SELECT * FROM renders WHERE project_id=? AND request_hash=? ORDER BY version DESC LIMIT 1`).get(projectId, requestHash);
+  return r ? rowToRender(r) : null;
+}
+
+export function setMeasurement(renderId: string, m: Measurement) {
+  db().prepare(`UPDATE renders SET measurement=? WHERE id=?`).run(JSON.stringify(m), renderId);
 }
 
 export function listRenders(projectId: string): RenderRow[] {

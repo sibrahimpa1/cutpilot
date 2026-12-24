@@ -113,11 +113,17 @@ export function cleanHook(text: string): string {
     .replace(/\b(um+|uh+|erm|you know|i mean|honestly|so|well|like),?\s*/gi, "")
     .replace(/^[\s,]+/, "")
     .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 8);
+    .filter(Boolean);
+  if (words.length > 8) {
+    words.length = 8;
+    // Do not stop on a word that leads into the next one.
+    while (words.length > 3 && DANGLING.has(words[words.length - 1].toLowerCase().replace(/[^a-z']/g, ""))) words.pop();
+  }
   const s = words.join(" ").replace(/[,.;:]+$/, "");
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+const DANGLING = new Set("the a an and or but so to of in on at for with from by is are was were be how why what that this which when where if we you i they he she it my your our their not".split(" "));
 
 export const FILLER_WORDS = ["um", "uh", "umm", "uhh", "erm", "er", "ah", "hmm"];
 

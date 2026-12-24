@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  addRender, claimJob, claimNextJob, createProject, db, deleteProject, enqueueJob, getJob, getProject, heartbeat, releaseExpiredJobs, releaseJob,
+  addRender, claimJob, claimNextJob, createProject, db, deleteProject, enqueueJob, getJob, getProject, heartbeat, MIGRATIONS, releaseExpiredJobs, releaseJob,
   requestCancel, resetDbForTests, updateJob, updateProject,
 } from "../src/db";
 import { resolveProviders } from "../src/providers";
@@ -116,15 +116,11 @@ describe("project updates", () => {
 describe("schema", () => {
   it("upgrades a database made by the first release", () => {
     const file = path.join(mkdtempSync(path.join(os.tmpdir(), "cutpilot-mig-")), "old.db");
-    resetDbForTests(file);
-    createProject({ name: "old", mode: "edit" });
-    resetDbForTests(file);
     const d = new DatabaseSync(file);
-    d.exec("DROP TABLE workers; DROP INDEX renders_project; DROP INDEX events_project; DROP INDEX assets_project");
-    for (const c of ["owner", "lease_until", "attempts"]) d.exec(`ALTER TABLE jobs DROP COLUMN ${c}`);
-    for (const c of ["job_id", "timeline_hash"]) d.exec(`ALTER TABLE renders DROP COLUMN ${c}`);
-    d.exec("PRAGMA user_version = 0");
+    d.exec(MIGRATIONS[0]); // the first release created exactly these tables and never set a version
+    d.exec("INSERT INTO projects VALUES ('p1','old','edit','','{}',1,1)");
     d.close();
+    resetDbForTests(file);
     expect(claimNextJob()).toBeNull();
     expect((db().prepare("SELECT name FROM projects").all() as any[]).map((r) => r.name)).toEqual(["old"]);
   });

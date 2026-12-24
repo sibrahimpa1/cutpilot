@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
-import { addRender, getNodeRuns, getProject, getRenderByJob, listAssets, logEvent, nextRenderVersion, upsertNodeRun, type RenderRow } from "../db";
+import { existsSync } from "node:fs";
+import { withBudget } from "../budget";
+import { adoptRender } from "../draft";
+import { prepareTimeline } from "../edit/anchors";
+import { measureFile } from "../media/measure";
+import { addRender, findRender, getNodeRuns, getProject, getRenderByJob, listAssets, logEvent, nextRenderVersion, upsertNodeRun, type RenderRow } from "../db";
 import { projectDir } from "../config";
 import { renderTimeline } from "../media/render";
 import type { Providers } from "../providers";
 import type { Graph, GraphNode, Mode, Timeline } from "../types";
 import { executorFor } from "./nodes";
 import { CancelledError } from "../media/ffmpeg";
-import { setSpendHook } from "../providers/openrouter";
 
 export function topoOrder(g: Graph): GraphNode[] {
   const indeg = new Map(g.nodes.map((n) => [n.id, 0]));
@@ -42,6 +46,8 @@ export function descendants(g: Graph, id: string): Set<string> {
   visit(id);
   return out;
 }
+
+const MAKES_MEDIA = new Set(["voiceover", "visuals", "music"]);
 
 const hash = (v: unknown) => createHash("sha1").update(JSON.stringify(v)).digest("hex").slice(0, 16);
 
@@ -132,16 +138,17 @@ export async function runWorkflow(projectId: string, mode: Mode, opts: RunOption
       const an = graph.nodes.find((x) => x.id === a)!;
       inputs[an.type] = outputs[a];
     }
-    const dir = projectDir(projectId, "nodes", mode, node.id);
+    // Media a version points at gets a folder per run: an older version must keep playing what it was made from.
+    const dir = projectDir(projectId, "nodes", mode, node.id, ...(MAKES_MEDIA.has(node.type) ? [hooks.jobId ?? String(started)] : []));
     const log = (action: string, detail?: string, actor: "ai" | "system" | "user" = "system") =>
       logEvent({ projectId, actor, tool: `${node.label}`, action, detail: detail ?? null, durationMs: Date.now() - started });
 
     let spent = 0;
     const spentOn: string[] = [];
-    setSpendHook((usd, what) => {
+    const onSpend = (usd: number, what: string) => {
       spent += usd;
       spentOn.push(`${what} $${usd.toFixed(3)}`);
-    });
+    };
     try {
       let output: any;
       let provider: string | undefined;
@@ -149,21 +156,12 @@ export async function runWorkflow(projectId: string, mode: Mode, opts: RunOption
         const timeline: Timeline = inputs.music?.timeline ?? inputs.reframe?.timeline ?? inputs.assemble_edit?.timeline ?? inputs.assemble_generated?.timeline;
         if (!timeline) throw new Error("Nothing to render yet.");
         render = await renderVersion(projectId, mode, timeline, `${mode === "edit" ? "Edit" : "Generated"} from workflow`, hooks.signal, (p, m) => progress(p, m), hooks.jobId);
+        adoptRender(projectId, render.id, `Workflow run, version ${render.version}`);
         output = { renderId: render.id, version: render.version, path: render.path, thumb: render.thumb, duration: render.duration };
         provider = "FFmpeg";
       } else {
-        const r = await executorFor(node.type)({
-          project,
-          mode,
-          node,
-          params: node.params,
-          inputs,
-          dir,
-          providers,
-          signal: hooks.signal,
-          progress,
-          log,
-        });
+        const ctx = { project, mode, node, params: node.params, inputs, dir, providers, signal: hooks.signal, progress, log };
+        const r = await withBudget({ projectId, fresh: opts.force, onSpend }, () => executorFor(node.type)(ctx));
         output = r.output;
         provider = r.provider;
       }
@@ -190,12 +188,13 @@ export async function runWorkflow(projectId: string, mode: Mode, opts: RunOption
       if (!cancelled) logEvent({ projectId, actor: "system", tool: node.label, action: "Step failed", detail: String(e.message ?? e), durationMs: Date.now() - started });
       if (spentOn.length) log("API cost", `$${spent.toFixed(2)} before the failure: ${spentOn.join(", ")}`, "system");
       throw e;
-    } finally {
-      setSpendHook(null);
     }
   }
   return { render };
 }
+
+/** Identifies a delivery request. Tracked crops are left out: they follow from the rest. */
+export const requestHash = (t: Timeline) => hash({ ...prepareTimeline(t), clips: t.clips.map(({ crop, ...c }) => c) });
 
 /** Render a timeline into a new numbered version. Used by the workflow and by revisions. */
 export async function renderVersion(
@@ -211,10 +210,18 @@ export async function renderVersion(
   const timelineHash = hash(timeline);
   const done = jobId ? getRenderByJob(jobId) : null;
   if (done?.timelineHash === timelineHash) return done;
+  const request = requestHash(timeline);
   const version = nextRenderVersion(projectId);
   const dir = projectDir(projectId, "renders", `v${version}`);
   const r = await renderTimeline(timeline, dir, { signal, onProgress, fileName: `v${version}_${timeline.aspect.replace(":", "x")}.mp4` });
+  onProgress(0.97, "Checking the file");
+  const measurement = await measureFile(r.path, signal).catch((e) => {
+    if (signal.aborted) throw e;
+    return null; // a failed measurement is shown as "not checked", the video itself is fine
+  });
   const row = addRender({
+    requestHash: request,
+    measurement,
     id: `${projectId}-v${version}`,
     projectId,
     version,
@@ -240,4 +247,10 @@ export async function renderVersion(
     durationMs: r.renderMs,
   });
   return row;
+}
+
+/** The version that already answers this exact request, if its file is still there. */
+export function alreadyRendered(projectId: string, t: Timeline): RenderRow | null {
+  const r = findRender(projectId, requestHash(t));
+  return r && existsSync(r.path) ? r : null;
 }

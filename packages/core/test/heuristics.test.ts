@@ -36,7 +36,7 @@ describe("heuristicSelect", () => {
 
 describe("cleanHook", () => {
   it("strips fillers and caps length", () => {
-    expect(cleanHook("So, um, the question I get most is how we run a fully remote team")).toBe("The question I get most is how we");
+    expect(cleanHook("So, um, the question I get most is how we run a fully remote team")).toBe("The question I get most");
   });
 });
 

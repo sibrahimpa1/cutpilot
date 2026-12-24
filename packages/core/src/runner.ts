@@ -8,19 +8,26 @@ import {
   logEvent,
   heartbeat,
   releaseJob,
+  setMeasurement,
   updateJob,
   workerSeen,
   type Job,
 } from "./db";
+import { addProposal, editContext, fillFraming, getDraft, adoptRender } from "./draft";
+import { prepareTimeline } from "./edit/anchors";
+import { bindPlan } from "./edit/plan";
 import { UserError } from "./errors";
+import { measureFile } from "./media/measure";
 import { CancelledError } from "./media/ffmpeg";
 import { resolveProviders, type Providers } from "./providers";
 import { applyOps, describeOp } from "./revise";
-import { RevisionOp, type Mode } from "./types";
-import { renderVersion, runWorkflow } from "./workflow/engine";
+import { RevisionOp, type Aspect, type Mode, type Timeline } from "./types";
+import { alreadyRendered, renderVersion, runWorkflow } from "./workflow/engine";
 import { reframeTimeline } from "./workflow/nodes";
 
 export type RevisePayload = { instruction?: string; ops?: RevisionOp[]; baseRenderId?: string };
+/** A delivery is rendered from the edit as it was when it was ordered. Later edits do not leak into it. */
+export type RenderPayload = { timeline: Timeline; aspect: Aspect; label?: string };
 export type RunPayload = { mode?: Mode; fromNodeId?: string; onlyNodeId?: string; force?: boolean };
 
 /** Run a claimed job. `stop` aborts it and puts it back in the queue (worker shutdown). */
@@ -52,6 +59,25 @@ export async function executeJob(job: Job, providers: Providers = resolveProvide
     } else if (job.type === "revise") {
       const render = await revise(job.projectId, job.payload as RevisePayload, providers, ctrl.signal, progress, job.id);
       updateJob(job.id, { status: "done", progress: 1, message: `Rendered v${render.version}` }, job.owner);
+    } else if (job.type === "render") {
+      const { render, reused } = await deliver(job.projectId, job.payload as RenderPayload, ctrl.signal, progress, job.id);
+      updateJob(job.id, { status: "done", progress: 1, message: reused ? `Same as v${render.version}, reused` : `Rendered v${render.version}` }, job.owner);
+    } else if (job.type === "propose") {
+      const p = await propose(job.projectId, String(job.payload.instruction ?? ""), providers, progress, job.id);
+      updateJob(job.id, { status: "done", progress: 1, message: `${p.items.length} change${p.items.length === 1 ? "" : "s"} to review` }, job.owner);
+    } else if (job.type === "frame") {
+      const d = getDraft(job.projectId);
+      if (d) {
+        const { timeline } = await reframeTimeline(d.timeline, "track", ctrl.signal, (i, n) => progress(i / n, `Tracking the subject, clip ${i + 1} of ${n}`), true);
+        fillFraming(job.projectId, timeline);
+      }
+      updateJob(job.id, { status: "done", progress: 1, message: "Framing tracked" }, job.owner);
+    } else if (job.type === "measure") {
+      const r = getRender(String(job.payload.renderId));
+      if (!r || r.projectId !== job.projectId) throw new UserError("Version not found in this project", 404);
+      progress(0.1, `Checking v${r.version}`);
+      setMeasurement(r.id, await measureFile(r.path, ctrl.signal));
+      updateJob(job.id, { status: "done", progress: 1, message: `Checked v${r.version}` }, job.owner);
     } else {
       throw new Error(`Unknown job type ${job.type}`);
     }
@@ -64,6 +90,40 @@ export async function executeJob(job: Job, providers: Providers = resolveProvide
     clearInterval(poll);
     stop?.removeEventListener("abort", onStop);
   }
+}
+
+/** Render one format of an edit. The same edit in the same format is not encoded twice. */
+export async function deliver(projectId: string, p: RenderPayload, signal: AbortSignal, progress: (p: number, m: string) => void, jobId: string | null = null) {
+  const project = getProject(projectId);
+  if (!project) throw new Error("Project not found");
+  const own = p.aspect === p.timeline.aspect;
+  const timeline: Timeline = structuredClone({ ...p.timeline, aspect: p.aspect });
+  // Crops were tracked for one frame shape. Framing set by hand stays.
+  if (!own) for (const c of timeline.clips) delete c.crop;
+  const known = alreadyRendered(projectId, timeline);
+  if (known) return { render: known, reused: true };
+  progress(0.02, "Framing");
+  await reframeTimeline(timeline, "track", signal, (i, n) => progress(0.02 + (0.18 * i) / n, `Tracking the subject, clip ${i + 1} of ${n}`), true);
+  const render = await renderVersion(projectId, project.mode, timeline, p.label ?? `Export ${p.aspect}`, signal, (x, m) => progress(0.2 + 0.8 * x, m), jobId);
+  return { render, reused: false };
+}
+
+/** Plan a requested change. Nothing is edited: the result waits as a suggestion. */
+export async function propose(projectId: string, instruction: string, providers: Providers, progress: (p: number, m: string) => void, jobId: string | null = null) {
+  const project = getProject(projectId);
+  const draft = getDraft(projectId);
+  if (!project || !draft) throw new Error("There is no edit yet. Run the workflow first.");
+  const text = instruction.trim();
+  if (!text) throw new Error("Describe the change you want.");
+  progress(0.1, "Planning");
+  logEvent({ projectId, actor: "user", tool: "Chat", action: "Asked for a change", detail: text, durationMs: null });
+  const started = Date.now();
+  const plan = await providers.llm.planRevision({ instruction: text, timeline: draft.timeline, brief: project.brief });
+  const { items, notes } = bindPlan(draft.timeline, plan.ops, editContext(projectId));
+  if (!items.length) throw new Error(notes[0] ?? plan.explanation ?? "Nothing to change.");
+  const p = addProposal({ projectId, request: text, planner: providers.llm.id === "heuristic" ? "rules" : providers.llm.id, note: notes.join(" ") || null, items, jobId });
+  logEvent({ projectId, actor: "ai", tool: providers.llm.id, action: "Suggested changes", detail: items.map((i) => i.label).join("; "), durationMs: Date.now() - started });
+  return p;
 }
 
 /** Apply a revision (AI-planned from an instruction, or explicit ops from the editor) and render a new version. */
@@ -108,7 +168,12 @@ export async function revise(projectId: string, payload: RevisePayload, provider
     progress(0.15, "Tracking subject for the new format");
     timeline = (await reframeTimeline(timeline, "track", signal)).timeline;
   }
-  return renderVersion(projectId, base.mode, timeline, `Revision of v${base.version}: ${label}`.slice(0, 200), signal, (p, m) => progress(0.2 + 0.8 * p, m), jobId);
+  const draft = getDraft(projectId);
+  const following = draft && JSON.stringify(draft.timeline) === JSON.stringify(prepareTimeline(base.timeline));
+  const render = await renderVersion(projectId, base.mode, timeline, `Revision of v${base.version}: ${label}`.slice(0, 200), signal, (p, m) => progress(0.2 + 0.8 * p, m), jobId);
+  // The working edit moves along unless it holds changes of its own.
+  if (following) adoptRender(projectId, render.id, label);
+  return render;
 }
 
 /** Long-running worker loop: one job at a time. Ends when `stop` fires and the current job has been handed back. */

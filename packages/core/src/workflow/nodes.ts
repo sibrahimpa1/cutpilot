@@ -1,7 +1,9 @@
 import path from "node:path";
+import { shotOptions, shotRequests } from "../budget";
 import { getAsset, listAssets, setTranscript, type Asset, type Project } from "../db";
 import { generateMusicBed } from "../media/generate";
 import { config } from "../config";
+import { UserError } from "../errors";
 import { openrouterMusic } from "../providers/openrouter";
 import { probe } from "../media/ffmpeg";
 import { trackSubject } from "../media/tracking";
@@ -55,17 +57,19 @@ function upstreamTimeline(ctx: NodeCtx): Timeline {
 /* Reframing (shared with revisions)                                   */
 /* ------------------------------------------------------------------ */
 
-export async function reframeTimeline(t: Timeline, mode: "track" | "center" | "off", signal?: AbortSignal, onClip?: (i: number, n: number) => void) {
+/** `onlyMissing` leaves clips alone that already have a crop or were framed by hand. */
+export async function reframeTimeline(t: Timeline, mode: "track" | "center" | "off", signal?: AbortSignal, onClip?: (i: number, n: number) => void, onlyMissing = false) {
   const { width: W, height: H } = ASPECT_SIZE[t.aspect];
   let tracked = 0;
   for (let i = 0; i < t.clips.length; i++) {
     const c = t.clips[i];
     onClip?.(i, t.clips.length);
-    if (c.kind !== "video" || mode === "off") continue;
+    if (c.kind !== "video" || (onlyMissing && (c.crop?.length || c.cx != null))) continue;
     const p = await probe(c.src);
     const wider = p.width && p.height ? p.width / p.height > (W / H) * 1.01 : false;
-    if (!wider || mode === "center") {
+    if (!wider || mode !== "track") {
       delete c.crop;
+      if (wider) c.cx = 0.5; // a choice, so later tracking leaves it alone
       continue;
     }
     c.crop = await trackSubject(c.src, c.in, c.out, { signal });
@@ -104,7 +108,8 @@ const executors: Record<NodeType, NodeExecutor> = {
       const a = getAsset(assets[i].id)!;
       ctx.progress(i / assets.length, `Transcribing ${a.name}`);
       let t = a.transcript;
-      if (!t || t.provider !== stt.id || ctx.params.force) {
+      // Without speech recognition, a transcript that came with the footage is better than none.
+      if (!t || (t.provider !== stt.id && !(stt.id === "none" && t.words.length)) || ctx.params.force) {
         const words = await stt.transcribe(a.path, ctx.dir, ctx.signal);
         t = { words, provider: stt.id };
         setTranscript(a.id, t);
@@ -256,14 +261,10 @@ const executors: Record<NodeType, NodeExecutor> = {
     const p = ctx.providers.visuals;
     let out: { path: string; kind: "image" | "video"; credit?: string; duration?: number; provider: string }[] = [];
     if (p.getAll) {
-      // Shots must cover the voice line (plus a beat) or the scripted duration.
-      const shots = script.scenes.map((s, i) => ({ visual: s.visual, seconds: voice[i]?.audio ? voice[i].duration + 0.6 : s.duration ?? 5 }));
+      const shots = shotRequests(script, voice);
       ctx.progress(0.02, `${p.id}: generating ${shots.length} shots`);
       const res = await p.getAll(shots, aspect, ctx.dir, {
-        subject: script.subject ?? "",
-        look: script.look ?? "",
-        resolution: String(ctx.params.resolution ?? "720p"),
-        audio: ctx.params.nativeAudio !== false,
+        ...shotOptions(script, ctx.params),
         signal: ctx.signal,
         onProgress: (d, t, msg) => ctx.progress(d / t, msg),
         log: (a, d) => ctx.log(a, d, "system"),
@@ -276,7 +277,7 @@ const executors: Record<NodeType, NodeExecutor> = {
           const v = await p.get(script.scenes[i].visual, i, aspect, ctx.dir, ctx.signal);
           out.push({ ...v, provider: p.id });
         } catch (e: any) {
-          if (ctx.signal.aborted) throw e;
+          if (ctx.signal.aborted || e instanceof UserError) throw e; // the spending cap stops the run
           ctx.log("Visual provider failed, used a scene card", `Scene ${i + 1}: ${e.message}`, "system");
           const v = await placeholderVisuals.get(script.scenes[i].visual, i, aspect, ctx.dir);
           out.push({ ...v, provider: placeholderVisuals.id });

@@ -1,9 +1,13 @@
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { dataDir } from "./config";
-import { ffmpeg } from "./media/ffmpeg";
+import { importFile } from "./assets";
+import { createProject, getProject, setTranscript, updateProject, type Project } from "./db";
+import { concatQuote, ffmpeg, probe } from "./media/ffmpeg";
 import { svgToPng } from "./media/overlays";
 import { commandExists, espeak, macSay, silentTTS } from "./providers/speech";
+import type { Transcript, Word } from "./types";
 
 /*
  * A ~60 s fictional "founder interview" for trying Edit mode without your own footage:
@@ -55,26 +59,97 @@ function personSvg() {
 </svg>`;
 }
 
-/** Generate (or reuse) the demo interview. Returns the MP4 path. */
-export async function makeDemoFootage(outDir = path.join(dataDir(), "demo")): Promise<string> {
-  const out = path.resolve(outDir);
-  const file = path.join(out, "founder-interview.mp4");
-  // Written under a temporary name first: a second click must not pick up a half-written file.
-  const tmp = path.join(out, `founder-interview.${process.pid}.part.mp4`);
-  if (existsSync(file)) return file;
-  mkdirSync(out, { recursive: true });
-  writeFileSync(path.join(out, "bg.png"), svgToPng(backgroundSvg()));
-  writeFileSync(path.join(out, "person.png"), svgToPng(personSvg()));
-
+/** The spoken answer, sentence by sentence, with where each one starts. The text is known, so no speech recognition is needed. */
+async function speak(dir: string): Promise<{ file: string; words: Word[]; duration: number }> {
   const tts = process.platform === "darwin" ? macSay : commandExists("espeak-ng") ? espeak : silentTTS;
-  const voice = path.join(out, "answer.wav");
-  const { duration } = await tts.synth(ANSWER.replace(/\n/g, " "), voice);
+  const lines = ANSWER.replace(/\n/g, " ").match(/[^.]+\.+/g)!.map((s) => s.trim());
+  const words: Word[] = [];
+  const takes: string[] = [];
+  let at = 0;
+  for (const [i, line] of lines.entries()) {
+    const take = path.join(dir, `line_${i}.wav`);
+    await tts.synth(line, take);
+    // Speech engines pad each take. Cut that off, so the words line up and the gaps are ours.
+    const voice = path.join(dir, `line_${i}.cut.wav`);
+    await ffmpeg(["-i", take, "-af", "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse", "-c:a", "pcm_s16le", voice]);
+    let { duration } = await probe(voice);
+    if (!(duration > 0.3)) {
+      copyFileSync(take, voice); // the silent engine has nothing but silence
+      duration = (await probe(voice)).duration;
+    }
+    // Longer words take longer to say; a comma is a short stop.
+    const parts = line.split(/\s+/);
+    const weight = (w: string) => w.replace(/\W/g, "").length + 2 + (/,$/.test(w) ? 3 : 0);
+    const total = parts.reduce((s, w) => s + weight(w), 0);
+    let t = at;
+    for (const w of parts) {
+      const d = (weight(w) / total) * duration;
+      words.push({ text: w, start: Number(t.toFixed(3)), end: Number((t + d * (/,$/.test(w) ? 0.8 : 0.96)).toFixed(3)) });
+      t += d;
+    }
+    takes.push(voice);
+    // One long pause for the clean-up to find.
+    const gap = i === 3 ? 1.4 : 0.35;
+    const quiet = path.join(dir, `gap_${i}.wav`);
+    await ffmpeg(["-f", "lavfi", "-t", String(gap), "-i", "anullsrc=r=48000:cl=stereo", "-c:a", "pcm_s16le", quiet]);
+    takes.push(quiet);
+    at += duration + gap;
+  }
+  const list = path.join(dir, "takes.txt");
+  writeFileSync(list, takes.map((f) => `file ${concatQuote(f)}`).join("\n"));
+  const file = path.join(dir, "answer.wav");
+  await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-c:a", "pcm_s16le", file]);
+  return { file, words, duration: at };
+}
+
+const card = (body: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="100%" height="100%" fill="#d9dde1"/>${body}</svg>`;
+const line = (x: number, y: number, w: number, fill = "#9aa4ad", h = 18) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
+
+/** Two stills to lay over the talking head: a written decision, and a week with two meetings in it. */
+const CUTAWAYS = {
+  "decision-doc.png": card(
+    `<rect x="460" y="90" width="820" height="990" fill="#ffffff"/>${line(540, 170, 420, "#2b3238", 36)}` +
+      [250, 290, 330, 410, 450, 490, 530, 650, 690, 730, 850, 890].map((y, i) => line(540, y, [640, 600, 420, 650, 610, 640, 300, 620, 650, 380, 630, 520][i])).join("") +
+      `<rect x="540" y="440" width="610" height="38" fill="#f4d58a" opacity="0.6"/>` +
+      [410, 650].map((y, i) => `<rect x="1330" y="${y - 20}" width="330" height="130" fill="#ffffff"/><circle cx="1370" cy="${y + 20}" r="18" fill="${i ? "#5b8f7b" : "#a5674b"}"/>${line(1402, y + 10, 180)}${line(1356, y + 54, 260)}`).join(""),
+  ),
+  "two-meetings.png": card(
+    ["Mon", "Tue", "Wed", "Thu", "Fri"]
+      .map(
+        (d, i) =>
+          `<rect x="${190 + i * 312}" y="150" width="292" height="800" fill="#ffffff"/><text x="${214 + i * 312}" y="210" font-family="Arial" font-size="40" font-weight="700" fill="#2b3238">${d}</text>` +
+          (i === 0 || i === 4 ? `<rect x="${206 + i * 312}" y="${i ? 640 : 300}" width="260" height="110" fill="#2f6f8f"/><text x="${226 + i * 312}" y="${i ? 706 : 366}" font-family="Arial" font-size="34" font-weight="700" fill="#ffffff">${i ? "Demo" : "Plan"}</text>` : ""),
+      )
+      .join(""),
+  ),
+};
+
+export type DemoFootage = { video: string; stills: string[]; transcript: Transcript };
+
+/** Generate (or reuse) the demo interview with its transcript and two stills. */
+export async function makeDemoFootage(outDir = path.join(dataDir(), "demo")): Promise<DemoFootage> {
+  const out = path.resolve(outDir);
+  const file = path.join(out, "interview.mp4");
+  const meta = path.join(out, "interview.json");
+  const stills = Object.keys(CUTAWAYS).map((n) => path.join(out, n));
+  const result = () => ({ video: file, stills, transcript: JSON.parse(readFileSync(meta, "utf8")) as Transcript });
+  if (existsSync(file) && existsSync(meta)) return result();
+  // Built in its own folder and moved into place at the end: a second click must not pick up half a file.
+  const work = path.join(out, `build.${randomUUID().slice(0, 8)}`);
+  mkdirSync(work, { recursive: true });
+  try {
+  for (const [name, svg] of Object.entries(CUTAWAYS)) writeFileSync(path.join(out, name), svgToPng(svg));
+  writeFileSync(path.join(work, "bg.png"), svgToPng(backgroundSvg()));
+  writeFileSync(path.join(work, "person.png"), svgToPng(personSvg()));
+  const { file: voice, words, duration } = await speak(work);
+  const tmp = path.join(work, "interview.mp4");
 
   // Subject drifts left↔right (period ~38 s) and bobs gently, like a presenter who moves around.
   await ffmpeg(
     [
-      "-loop", "1", "-framerate", "30", "-i", path.join(out, "bg.png"),
-      "-loop", "1", "-framerate", "30", "-i", path.join(out, "person.png"),
+      "-loop", "1", "-framerate", "30", "-i", path.join(work, "bg.png"),
+      "-loop", "1", "-framerate", "30", "-i", path.join(work, "person.png"),
       "-i", voice,
       "-filter_complex",
       `[0:v]format=yuv420p[bg];[1:v]format=rgba[p];[bg][p]overlay=x='700+560*sin(2*PI*t/38)':y='${H - 860}+10*sin(2*PI*t/2.7)':shortest=0,` +
@@ -86,7 +161,30 @@ export async function makeDemoFootage(outDir = path.join(dataDir(), "demo")): Pr
       tmp,
     ],
   );
+  writeFileSync(meta, JSON.stringify({ provider: "sample transcript", words } satisfies Transcript));
   renameSync(tmp, file);
-  return file;
+  return result();
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** A project with the interview, ready to run. */
+export async function createDemoProject(): Promise<Project> {
+  const demo = await makeDemoFootage();
+  const p = createProject({
+    name: "Remote team interview",
+    mode: "edit",
+    brief: "A 30 second cut about running a remote team without drowning in meetings. Open on the strongest line, end on the call to action.",
+  });
+  const video = await importFile(p.id, demo.video);
+  setTranscript(video.id, demo.transcript);
+  for (const s of demo.stills) await importFile(p.id, s);
+  // No paid media in the demo, whichever keys are set.
+  updateProject(p.id, ({ graphs }) => {
+    for (const n of graphs.edit.nodes) if (n.type === "music") n.params = { ...n.params, source: "generated" };
+    return { graphs, budgetUsd: 0 };
+  });
+  return getProject(p.id)!;
 }
 

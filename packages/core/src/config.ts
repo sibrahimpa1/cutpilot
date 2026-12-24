@@ -27,6 +27,11 @@ export const config = {
   get maxUploadBytes() {
     return (Number(env("MAX_UPLOAD_MB")) || 4096) * 1e6;
   },
+  /** What a project may spend on paid media calls unless it sets its own cap. */
+  get defaultBudgetUsd() {
+    const n = Number(env("PROJECT_BUDGET_USD") ?? NaN);
+    return Number.isFinite(n) && n >= 0 ? n : 10;
+  },
   get anthropicKey() {
     return env("ANTHROPIC_API_KEY");
   },

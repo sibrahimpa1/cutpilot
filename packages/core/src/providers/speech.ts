@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { callKey, paid, PRICES } from "../budget";
 import { config } from "../config";
 import { extractAudio, ffmpeg, probe, run, toWav } from "../media/ffmpeg";
 import { request } from "../net";
@@ -65,15 +66,26 @@ export function openaiTTS(apiKey: string): TTSProvider {
   return {
     id: "OpenAI gpt-4o-mini-tts",
     async synth(text, outWav, signal) {
-      const res = await request("https://api.openai.com/v1/audio/speech", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: process.env.OPENAI_TTS_VOICE ?? "alloy", input: text, response_format: "wav" }),
-      }, { signal });
-      if (!res.ok) throw new Error(`OpenAI TTS ${res.status}: ${(await res.text()).slice(0, 300)}`);
-      const tmp = outWav.replace(/\.wav$/, ".openai.wav");
-      writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
-      return finish(tmp, outWav, signal);
+      const { file } = await paid({
+        kind: "voice",
+        model: "gpt-4o-mini-tts",
+        key: callKey("voice", "gpt-4o-mini-tts", process.env.OPENAI_TTS_VOICE, text),
+        estimate: PRICES.voice,
+        out: outWav,
+        async run({ file }) {
+          const res = await request("https://api.openai.com/v1/audio/speech", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: process.env.OPENAI_TTS_VOICE ?? "alloy", input: text, response_format: "wav" }),
+          }, { signal });
+          if (!res.ok) throw Object.assign(new Error(`OpenAI TTS ${res.status}: ${(await res.text()).slice(0, 300)}`), { notBilled: res.status < 500 });
+          const tmp = file.replace(/\.wav$/, ".openai.wav");
+          writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+          await finish(tmp, file, signal);
+          return null;
+        },
+      });
+      return { path: file, duration: (await probe(file)).duration };
     },
   };
 }
@@ -82,15 +94,26 @@ export function elevenlabsTTS(apiKey: string, voiceId: string): TTSProvider {
   return {
     id: "ElevenLabs",
     async synth(text, outWav, signal) {
-      const res = await request(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
-        method: "POST",
-        headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
-        body: JSON.stringify({ text, model_id: process.env.ELEVENLABS_MODEL ?? "eleven_multilingual_v2" }),
-      }, { signal });
-      if (!res.ok) throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 300)}`);
-      const tmp = outWav.replace(/\.wav$/, ".mp3");
-      writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
-      return finish(tmp, outWav, signal);
+      const { file } = await paid({
+        kind: "voice",
+        model: "ElevenLabs",
+        key: callKey("voice", "elevenlabs", voiceId, process.env.ELEVENLABS_MODEL, text),
+        estimate: PRICES.voice,
+        out: outWav,
+        async run({ file }) {
+          const res = await request(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+            method: "POST",
+            headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
+            body: JSON.stringify({ text, model_id: process.env.ELEVENLABS_MODEL ?? "eleven_multilingual_v2" }),
+          }, { signal });
+          if (!res.ok) throw Object.assign(new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 300)}`), { notBilled: res.status < 500 });
+          const tmp = file.replace(/\.wav$/, ".mp3");
+          writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+          await finish(tmp, file, signal);
+          return null;
+        },
+      });
+      return { path: file, duration: (await probe(file)).duration };
     },
   };
 }

@@ -22,12 +22,13 @@
     "demo:footage": "tsx scripts/make-demo-footage.ts"
   },
   "devDependencies": {
+    "@cutpilot/core": "workspace:*",
     "@types/node": "^22.10.0",
     "concurrently": "^9.1.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^4.0.0",
-    "@cutpilot/core": "workspace:*"
+    "vite": "^8.4.5",
+    "vitest": "^4.0.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

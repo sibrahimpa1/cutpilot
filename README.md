@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/sibrahimpa1/cutpilot/actions/workflows/ci.yml/badge.svg)](https://github.com/sibrahimpa1/cutpilot/actions/workflows/ci.yml)
 
+**[Live demo](https://sibrahimpa1.github.io/cutpilot/)**
+
 A video editor for spoken footage. It makes a first cut from a brief, you change it on a timeline, in the transcript or by asking, and it exports checked MP4s in 16:9, 9:16 and 1:1. It can also start from an idea and make the shots itself. Everything runs offline without API keys; keys add better planning, voices and generated video.
 
 ![Playing the edit, cutting a word in the transcript, laying a still over the speaker and switching to vertical](docs/demo.gif)
@@ -39,6 +41,8 @@ pnpm dev                          # http://localhost:3210
 **Open demo** on the first page makes a fictional interview and cuts it. The presenter is drawn, the voice comes from your system and the transcript is sample text.
 
 With Docker: `docker compose up --build`.
+
+The live demo is `apps/demo`: the same interface as static files. Cutting, suggestions and checks run in the browser with the shared core, and the finished videos are samples. `pnpm demo:build` builds it, `pnpm demo:snapshot` makes its data again with the real server (needs Docker).
 
 The server answers only on `localhost` until you set `CUTPILOT_TOKEN`; with a token, every request needs it. Writes from other sites are refused, uploads are checked by content before FFmpeg opens them, downloads refuse private addresses, and the containers run without root.
 

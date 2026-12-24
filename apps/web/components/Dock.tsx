@@ -4,7 +4,7 @@ import { ArrowUp } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Draft } from "@cutpilot/core";
 import { applyOps, checkTimeline, clipStarts, itemStates, timelineDuration, type Finding, type RevisionOp, type Timeline } from "@cutpilot/core/edit";
-import { fileUrl, fmtDur, post, tc, thumbUrl, timeAgo, upload } from "@/lib/client";
+import { DEMO, fileUrl, fmtDur, post, tc, thumbUrl, timeAgo, upload } from "@/lib/client";
 import { usePlayhead, type Playhead } from "@/lib/playhead";
 import type { ProjectState } from "@/lib/types";
 import type { DraftApi } from "@/lib/useDraft";
@@ -154,12 +154,12 @@ export function Dropzone({ projectId, onDone, children }: { projectId: string; o
       );
     });
   return (
-    <div onDragOver={(e) => (e.preventDefault(), setOver(true))} onDragLeave={() => setOver(false)} onDrop={(e) => (e.preventDefault(), setOver(false), add(e.dataTransfer.files))} style={over ? { outline: "2px solid var(--cyan)" } : undefined}>
+    <div onDragOver={(e) => (e.preventDefault(), setOver(!DEMO))} onDragLeave={() => setOver(false)} onDrop={(e) => (e.preventDefault(), setOver(false), DEMO || add(e.dataTransfer.files))} style={over ? { outline: "2px solid var(--cyan)" } : undefined}>
       {children}
-      <label className="btn" style={{ width: "100%" }}>
+      {!DEMO && <label className="btn" style={{ width: "100%" }}>
         Add files
         <input type="file" multiple accept="video/*,audio/*,image/png,image/jpeg,image/webp" className="sr" onChange={(e) => (add(e.target.files), (e.target.value = ""))} />
-      </label>
+      </label>}
       {files.map((f) => (
         <div key={f.name} className="small" style={{ marginTop: 8 }} role={f.error ? "alert" : undefined}>
           <div className="row"><span className="cut" style={{ flex: 1 }}>{f.name}</span><span className={f.error ? "" : "dim"}>{f.error ? "" : f.p < 1 ? `${Math.round(f.p * 100)}%` : "Checking"}</span></div>

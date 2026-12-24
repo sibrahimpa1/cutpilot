@@ -19,6 +19,8 @@
     "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning vitest run",
     "typecheck": "tsc -p packages/core && tsc -p apps/worker && tsc -p apps/mcp",
     "models:whisper": "bash scripts/download-whisper-model.sh",
+    "demo:build": "pnpm --filter @cutpilot/demo build",
+    "demo:snapshot": "bash scripts/demo-snapshot.sh",
     "demo:footage": "tsx scripts/make-demo-footage.ts"
   },
   "devDependencies": {

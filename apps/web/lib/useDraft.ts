@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Draft } from "@cutpilot/core";
 import { applyOps, prepareTimeline, type EditContext, type RevisionOp, type Timeline } from "@cutpilot/core/edit";
-import { ApiError, post } from "./client";
+import { ApiError, post } from "@/lib/client";
 import type { ProjectState } from "./types";
 
 export type DraftApi = {

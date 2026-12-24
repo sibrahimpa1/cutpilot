@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, post } from "@/lib/client";
+import { api, DEMO, post, resetDemo } from "@/lib/client";
 import type { ProjectState } from "@/lib/types";
 import { useDraft } from "@/lib/useDraft";
 import { CompareView } from "./CompareView";
@@ -117,8 +117,8 @@ export function Workspace({ id }: { id: string }) {
 }
 
 function Demo({ state }: { state: ProjectState }) {
-  if (!state.assets.some((a) => a.name === "interview.mp4")) return null;
-  return <a className="chip link" href="https://github.com/sibrahimpa1/cutpilot" target="_blank" rel="noreferrer" title="Source on GitHub">Demo data</a>;
+  if (!DEMO && !state.assets.some((a) => a.name === "interview.mp4")) return null;
+  return <>{DEMO && <button className="chip link" onClick={resetDemo}>Reset</button>}<a className="chip link" href="https://github.com/sibrahimpa1/cutpilot" target="_blank" rel="noreferrer" title="Source on GitHub">Demo data</a></>;
 }
 
 function Name({ id, name, onSaved, say }: { id: string; name: string; onSaved: () => void; say: (m: string) => void }) {

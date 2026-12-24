@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Budget, Estimate, GraphNode, NodeRun } from "@cutpilot/core";
 import { clipDuration, type Mode, type Timeline } from "@cutpilot/core/edit";
-import { api, fileUrl, fmtDur, post, tc, thumbUrl, usd } from "@/lib/client";
+import { api, DEMO, fileUrl, fmtDur, post, tc, thumbUrl, usd } from "@/lib/client";
 import type { ProjectState } from "@/lib/types";
 import { Dropzone } from "./Dock";
 import { Commit, Slide } from "./Inspector";
@@ -42,12 +42,12 @@ export function StepsView({ state, step, onStep, say, refresh }: { state: Projec
   return (
     <main className="steps">
       <div>
-        <div className="form" style={{ padding: 12, borderBottom: "1px solid var(--line)" }}>
+        {!DEMO && <div className="form" style={{ padding: 12, borderBottom: "1px solid var(--line)" }}>
           <label>Start from
             <select className="field" value={mode} disabled={busy} onChange={(e) => patch({ mode: e.target.value as Mode })}><option value="edit">Footage</option><option value="generate">An idea</option></select>
           </label>
           <button className="btn go" disabled={busy || noFootage} onClick={() => run()}>{busy ? "Running" : "Run"}</button>
-        </div>
+        </div>}
         <ol>
           {nodes.map((n) => {
             const r = runs[n.id];
@@ -72,16 +72,16 @@ function Step({ state, mode, node, run, busy, onRun, patch, refresh }: { state: 
   const p = node.params as Record<string, any>;
   const set = (params: object) => patch({ node: { mode, id: node.id, params } });
   const music: [string, string][] = [["auto", "Automatic"], ["ai", "Composed by a model"], ["generated", "Synthesised"], ["none", "None"], ...state.assets.filter((a) => a.kind === "audio").map((a): [string, string] => [a.id, a.name])];
-  const first = node.type === "source" || node.type === "idea";
+  const fixed = DEMO || node.type === "source" || node.type === "idea";
   return (
     <div>
       <div className="row" style={{ padding: "12px 16px", borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}>
         <h1 style={{ flex: 1 }}>{node.label}</h1>
-        {!first && <button className="btn" disabled={busy} onClick={() => onRun({ onlyNodeId: node.id })}>Only this step</button>}
-        {!first && <button className="btn" disabled={busy} onClick={() => onRun({ fromNodeId: node.id })}>Run from here</button>}
+        {!fixed && <button className="btn" disabled={busy} onClick={() => onRun({ onlyNodeId: node.id })}>Only this step</button>}
+        {!fixed && <button className="btn" disabled={busy} onClick={() => onRun({ fromNodeId: node.id })}>Run from here</button>}
       </div>
       <div className="two">
-        <div className="form">
+        <fieldset className="form" disabled={DEMO}>
           {run?.status === "error" && <p className="bad" role="alert" style={{ overflowWrap: "anywhere" }}>{run.error}</p>}
           {run?.status === "running" && <div role="status"><p className="small dim" style={{ marginBottom: 4 }}>{run.message}</p><progress value={run.progress} aria-label={node.label} /></div>}
           {node.type === "source" && (
@@ -109,7 +109,7 @@ function Step({ state, mode, node, run, busy, onRun, patch, refresh }: { state: 
           })}
           {run?.provider && <p className="small dim">{run.provider === "heuristic" ? "Built-in rules" : run.provider}</p>}
           {node.type === "visuals" && <Cost state={state} patch={patch} />}
-        </div>
+        </fieldset>
         <div style={{ minWidth: 0 }}>{run?.output ? <Output type={node.type} o={run.output} state={state} /> : node.type !== "source" && <p className="dim">Not run yet.</p>}</div>
       </div>
     </div>

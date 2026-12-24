@@ -3,7 +3,7 @@
 import { Magnet, Minus, Plus, Redo2, Scissors, Trash2, Undo2 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { anchorTime, applyOps, clipAt, clipDuration, clipStarts, placeCutaways, timelineDuration, type Clip, type EditContext, type Finding, type RevisionOp, type Timeline as Edit } from "@cutpilot/core/edit";
-import { tc, thumbUrl } from "@/lib/client";
+import { fileUrl, peaksUrl, tc, thumbUrl } from "@/lib/client";
 import type { Playhead } from "@/lib/playhead";
 
 export type Selection = { kind: "clip" | "cutaway" | "title" | "music"; id: string } | null;
@@ -14,7 +14,7 @@ const FRAME = 92;
 const PEAKS_PER_SECOND = 20;
 const peaks = new Map<string, Promise<Uint8Array>>();
 const loadPeaks = (path: string) => {
-  if (!peaks.has(path)) peaks.set(path, fetch(`/api/peaks?path=${encodeURIComponent(path)}`).then(async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : new Uint8Array())).catch(() => new Uint8Array()));
+  if (!peaks.has(path)) peaks.set(path, fetch(peaksUrl(path)).then(async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : new Uint8Array())).catch(() => new Uint8Array()));
   return peaks.get(path)!;
 };
 
@@ -269,7 +269,7 @@ export function Timeline(props: {
                     <span className="film" aria-hidden>
                       {Array.from({ length: frames }, (_, k) => (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img key={k} loading="lazy" draggable={false} alt="" src={c.kind === "video" ? thumbUrl(c.src, c.in + ((k + 0.3) * FRAME) / px) : `/api/files?path=${encodeURIComponent(c.src)}`} />
+                        <img key={k} loading="lazy" draggable={false} alt="" src={c.kind === "video" ? thumbUrl(c.src, c.in + ((k + 0.3) * FRAME) / px) : fileUrl(c.src)} />
                       ))}
                     </span>
                     {(c.audioSrc || (c.kind === "video" && !c.muted)) && <Wave path={c.audioSrc ?? c.src} from={c.in} to={c.out} width={w - 1} />}

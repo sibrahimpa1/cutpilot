@@ -2,11 +2,14 @@
 
 import { useState } from "react";
 import { checkFile, type Aspect } from "@cutpilot/core/edit";
-import { fmtDur, fmtSize, post, timeAgo } from "@/lib/client";
+import { DEMO, fmtDur, fmtSize, post, timeAgo } from "@/lib/client";
 import type { ProjectState, RenderView } from "@/lib/types";
 import type { DraftApi } from "@/lib/useDraft";
 import { FindingRow } from "./Dock";
 
+/** Asks the server for an attachment. A static page has no server to ask. */
+const dl = DEMO ? "" : "&download=1";
+const sample = DEMO ? "sample " : "";
 const FORMATS: [Aspect, string, string][] = [["16:9", "Landscape", "1920×1080"], ["9:16", "Vertical", "1080×1920"], ["1:1", "Square", "1080×1080"]];
 
 export function ExportView({ state, d, say, refresh, onCompare, onOpen }: { state: ProjectState; d: DraftApi; say: (m: string) => void; refresh: () => void; onCompare: () => void; onOpen: (id: string) => void }) {
@@ -28,19 +31,19 @@ export function ExportView({ state, d, say, refresh, onCompare, onOpen }: { stat
               return (
                 <div key={a}>
                   <label className="row grow">
-                    <input type="checkbox" checked={want.includes(a)} onChange={(e) => setWant(e.target.checked ? [...want, a] : want.filter((x) => x !== a))} />
+                    {!DEMO && <input type="checkbox" checked={want.includes(a)} onChange={(e) => setWant(e.target.checked ? [...want, a] : want.filter((x) => x !== a))} />}
                     <span style={{ width: 40 }}>{a}</span><span>{label}</span><span className="dim small">{size}</span>
                   </label>
-                  {job ? <span className="small dim">{job.status === "queued" ? "Waiting" : `${Math.round(job.progress * 100)}%`}</span> : ready ? <a className="link small" href={`${ready.url}&download=1`}>Download v{ready.version}</a> : <span className="small dim">Not rendered</span>}
+                  {job ? <span className="small dim">{job.status === "queued" ? "Waiting" : `${Math.round(job.progress * 100)}%`}</span> : ready ? <a className="link small" href={`${ready.url}${dl}`} download>Download {sample}v{ready.version}</a> : <span className="small dim">{DEMO ? "No sample" : "Not rendered"}</span>}
                 </div>
               );
             })}
           </div>
-          <div className="row" style={{ marginTop: 12 }}>
+          {!DEMO && <div className="row" style={{ marginTop: 12 }}>
             <button className="btn go" disabled={!todo.length} onClick={() => act(`/api/projects/${id}/render`, { rev: d.draft.rev, formats: todo })}>
               {todo.length ? `Render ${todo.join(", ")}` : want.some(making) ? "Rendering" : want.length ? "Up to date" : "Render"}
             </button>
-          </div>
+          </div>}
           {jobs.map((j) => (
             <div key={j.id} className="row small" style={{ marginTop: 12 }} role={j.status === "error" ? "alert" : "status"}>
               <span style={{ width: 40 }}>{j.payload.aspect}</span>
@@ -75,7 +78,7 @@ function Version({ r, d, onOpen, onMeasure }: { r: RenderView; d: DraftApi; onOp
       <div className="row small" style={{ gap: 16, flexWrap: "wrap" }}>
         {m ? <button className={`link ${bad ? "warn" : "good"}`} aria-expanded={open} onClick={() => setOpen(!open)}>{bad ? `${bad} to check` : "Checks passed"}</button> : <button className="link" onClick={onMeasure}>Check file</button>}
         <button className="link" onClick={onOpen}>Edit from here</button>
-        <a className="link" href={`${r.url}&download=1`}>Download</a>
+        <a className="link" href={`${r.url}${dl}`} download>Download{DEMO && " sample"}</a>
       </div>
       {open && m && (
         <div style={{ flexBasis: "100%", paddingLeft: 76 }}>

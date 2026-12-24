@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { ProviderStatus } from "@cutpilot/core";
 import { Mark } from "@/components/Mark";
-import { api, fmtDur, post, timeAgo, upload } from "@/lib/client";
+import { api, DEMO, fmtDur, post, resetDemo, timeAgo, upload } from "@/lib/client";
 
 type Row = { id: string; name: string; mode: "edit" | "generate"; brief: string; updatedAt: number; latest: { version: number; thumb: string | null; aspect: string; duration: number | null } | null };
 const KINDS = { LLM: "Planning", TTS: "Voice", STT: "Transcription", VISUALS: "Pictures" };
@@ -59,11 +59,11 @@ export default function Home() {
       <header className="bar">
         <span className="mark"><Mark /> CutPilot</span>
         <span style={{ flex: 1 }} />
-        <a className="chip link" href="https://github.com/sibrahimpa1/cutpilot" target="_blank" rel="noreferrer">GitHub</a>
+        <a className="chip link" href="https://github.com/sibrahimpa1/cutpilot" target="_blank" rel="noreferrer">{DEMO ? "Demo data" : "GitHub"}</a>
       </header>
-      <main className="home">
+      <main className="home" style={DEMO ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
         <section>
-          <div className="row"><h1 style={{ flex: 1 }}>Projects</h1><button className="btn" disabled={!!busy} onClick={demo}>Open demo</button></div>
+          <div className="row"><h1 style={{ flex: 1 }}>Projects</h1>{DEMO ? <button className="btn" onClick={resetDemo}>Reset</button> : <button className="btn" disabled={!!busy} onClick={demo}>Open demo</button>}</div>
           {!rows ? <p className="dim" role="status" style={{ marginTop: 12 }}>{error ? "" : "Loading"}</p> : !rows.length ? <p className="dim" style={{ marginTop: 12 }}>No projects yet.</p> : (
             <ul className="list" style={{ marginTop: 8 }}>
               {rows.map((p) => (
@@ -80,7 +80,7 @@ export default function Home() {
             </ul>
           )}
         </section>
-        <aside style={{ display: "grid", gap: 32, alignContent: "start" }}>
+        {!DEMO && <aside style={{ display: "grid", gap: 32, alignContent: "start" }}>
           <form className="form" onSubmit={create}>
             <h1 style={{ minHeight: 32, lineHeight: "32px" }}>New project</h1>
             <fieldset className="row" style={{ gap: 20 }}>
@@ -112,7 +112,7 @@ export default function Home() {
               </table>
             </section>
           )}
-        </aside>
+        </aside>}
       </main>
     </>
   );

@@ -29,6 +29,8 @@ jobs:
           CAPTION_FONT: Liberation Sans
       - name: Build web
         run: pnpm build
+      - name: Build the live demo
+        run: pnpm demo:build
 
   docker:
     runs-on: ubuntu-latest

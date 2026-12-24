@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DEMO, logUrl } from "@/lib/client";
 import type { ProjectState } from "@/lib/types";
 
 const WHO = { ai: "Assistant", user: "Person", system: "System" } as const;
@@ -17,7 +18,7 @@ export function LogView({ state }: { state: ProjectState }) {
             <option value="">Everyone</option>
             {Object.entries(WHO).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
-          <a className="btn" href={`/api/projects/${state.project.id}/log`}>Download</a>
+          {!DEMO && <a className="btn" href={logUrl(state.project.id)}>Download</a>}
         </div>
         {rows.length ? (
           <div className="scrollx" role="region" aria-label="Log entries" tabIndex={0}>

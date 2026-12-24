@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["DOM", "DOM.Iterable", "ES2023"],
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "paths": {
+      "@/lib/client": ["./src/client.ts"],
+      "next/link": ["./src/next.tsx"],
+      "next/navigation": ["./src/next.tsx"],
+      "@/*": ["../web/*"]
+    }
+  },
+  "include": ["src"]
+}

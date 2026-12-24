@@ -8,3 +8,4 @@ data
 .git
 docs
 *.log
+apps/demo

@@ -90,7 +90,9 @@ describe("working edit", () => {
     expect(fillFraming(id, tracked)).toBe(true);
     const now = getDraft(id)!;
     expect(now.timeline.clips.map((c) => !!c.crop)).toEqual([true, false, true]);
-    expect([now.pos, now.rev]).toEqual([d.pos, d.rev + 1]);
+    // It must not make the next change of somebody who is editing right now look stale.
+    expect([now.pos, now.rev]).toEqual([d.pos, d.rev]);
+    expect(editDraft(id, d.rev, [{ op: "set_caption_style", style: "off" }]).rev).toBe(d.rev + 1);
   });
 });
 

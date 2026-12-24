@@ -9,7 +9,7 @@ export * from "./draft";
 export * from "./budget";
 export * from "./runner";
 export { resolveProviders, type ProviderStatus, type Providers } from "./providers";
-export { templateFor, NODE_DESCRIPTIONS } from "./workflow/templates";
+export { templateFor } from "./workflow/templates";
 export { alreadyRendered, runWorkflow, renderVersion, topoOrder } from "./workflow/engine";
 export { audioPeaks, probe, extractFrame } from "./media/ffmpeg";
 export { renderTimeline } from "./media/render";

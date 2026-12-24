@@ -132,7 +132,7 @@ export function fillFraming(projectId: string, tracked: Timeline): boolean {
     }
     if (!hit) return false;
     db().prepare(`UPDATE draft_steps SET timeline=? WHERE project_id=? AND n=?`).run(JSON.stringify(d.timeline), projectId, d.pos);
-    db().prepare(`UPDATE drafts SET rev=rev+1 WHERE project_id=?`).run(projectId);
+    // The revision stays: nobody's change may be refused because a background job added framing.
     return true;
   });
 }

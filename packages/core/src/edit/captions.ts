@@ -55,7 +55,18 @@ export function applyReplacements(words: Word[], reps: { find: string; replace: 
 
 export type Chunk = { words: Word[]; start: number; end: number };
 
-export function chunkWords(words: Word[], style: CaptionStyle): Chunk[] {
+/** Cuts to something else that was said. A caption must not run across one; across a removed "um" it may. */
+export function speechBreaks(t: Timeline): number[] {
+  const starts = clipStarts(t);
+  return starts.filter((_, i) => {
+    const [a, b] = [t.clips[i - 1], t.clips[i]];
+    if (!a) return false;
+    const gap = b.in - a.out;
+    return a.src !== b.src || a.audioSrc !== b.audioSrc || gap < -0.05 || gap > 1.5;
+  });
+}
+
+export function chunkWords(words: Word[], style: CaptionStyle, breaks: number[] = []): Chunk[] {
   if (style === "off" || !words.length) return [];
   const maxWords = style === "karaoke" ? 4 : 7;
   const chunks: Chunk[] = [];
@@ -67,7 +78,7 @@ export function chunkWords(words: Word[], style: CaptionStyle): Chunk[] {
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     const prev = cur[cur.length - 1];
-    if (prev && (w.start - prev.end > 0.6 || cur.length >= maxWords)) flush();
+    if (prev && (w.start - prev.end > 0.6 || cur.length >= maxWords || breaks.some((b) => prev.start < b && w.start >= b - 0.01))) flush();
     cur.push(w);
     if (/[.!?]$/.test(w.text)) flush();
   }
@@ -88,7 +99,7 @@ export type OverlayState = { title: Title | null; chunk: Chunk | null; active: n
 export type OverlaySegment = { start: number; end: number; state: OverlayState; key: string };
 
 export function overlaySegments(t: Timeline, total: number): OverlaySegment[] {
-  const chunks = chunkWords(timelineWords(t), t.captions.style);
+  const chunks = chunkWords(timelineWords(t), t.captions.style, speechBreaks(t));
   const cuts = new Set<number>([0, total]);
   for (const ti of t.titles) [ti.start, ti.end].forEach((x) => cuts.add(x));
   for (const c of chunks) {

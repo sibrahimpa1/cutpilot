@@ -38,6 +38,16 @@ describe("chunking and overlay segments", () => {
     expect(chunkWords(w, "off")).toEqual([]);
   });
 
+  it("does not run a caption across a cut to another sentence, but does across a removed word", () => {
+    const lines = (second: number) => {
+      const src = { src: "/a.mp4" };
+      const t = timeline([clip("a", 0, 1, words("so we", 0, 0.5), src), clip("b", second, second + 1, words("begin here", second, 0.5), src)]);
+      return new Set(overlaySegments(t, 2).map((s) => s.state.chunk?.words.map((w) => w.text).join(" ")).filter(Boolean));
+    };
+    expect(lines(1.4)).toEqual(new Set(["so we begin here"]));
+    expect(lines(20)).toEqual(new Set(["so we", "begin here"]));
+  });
+
   it("highlights the active word in karaoke style", () => {
     const t = timeline([clip("a", 0, 2, words("hello big world", 0))]);
     const segs = overlaySegments(t, 2);

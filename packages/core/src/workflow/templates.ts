@@ -39,19 +39,3 @@ export function templateFor(mode: Mode): Graph {
     { type: "render", label: "Render MP4", params: {} },
   ]);
 }
-
-export const NODE_DESCRIPTIONS: Record<NodeType, string> = {
-  source: "Uploaded footage that goes into the edit.",
-  transcribe: "Word-level transcript of every clip (local Whisper or OpenAI).",
-  select_moments: "Claude reads the transcript and the brief, then picks the strongest moments and the hook.",
-  assemble_edit: "Builds the edit decision list: clips, title card, captions.",
-  reframe: "Crops to the target aspect, following the subject with motion saliency tracking.",
-  idea: "What the video is about, how long, and the format.",
-  script: "Claude writes the shot list: what each shot shows, camera, duration, optional narration and the music brief.",
-  voiceover: "Text-to-speech for every scene.",
-  visuals: "One shot per scene: AI video (same subject in every shot), AI images, stock footage, or offline art.",
-  align_captions: "Word timings for captions, from transcribing the voiceover.",
-  assemble_generated: "Builds the edit decision list from scenes, voice and visuals.",
-  music: "Music: composed by AI (Lyria) or synthesised offline; ducked under speech.",
-  render: "FFmpeg renders the timeline into an H.264 MP4.",
-};

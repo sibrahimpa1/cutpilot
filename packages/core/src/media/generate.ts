@@ -52,13 +52,14 @@ export async function generateMusicBed(out: string, seconds = 32, seed = 0, sign
 /* Placeholder scene art (used when no image or stock provider key).  */
 /* ------------------------------------------------------------------ */
 
+/** Sky, sun, far ground, near ground. */
 const PALETTES = [
-  ["#1E1B4B", "#7C3AED", "#F472B6"],
-  ["#0F172A", "#0EA5E9", "#22D3EE"],
-  ["#1C1917", "#EA580C", "#FACC15"],
-  ["#052E16", "#16A34A", "#A3E635"],
-  ["#172554", "#2563EB", "#F59E0B"],
-  ["#3B0764", "#C026D3", "#38BDF8"],
+  ["#d9c7a3", "#c8553d", "#7d8a6a", "#3b4a3f"],
+  ["#a9c2c6", "#f1e3b8", "#4f7480", "#22414b"],
+  ["#e3b98f", "#f4e6c8", "#a3593c", "#4a2f28"],
+  ["#c3cdb4", "#e9b44c", "#6f8f5f", "#2f4a34"],
+  ["#2b3a45", "#e8dfc8", "#4d6470", "#17232b"],
+  ["#e6d6c8", "#3f7d78", "#b98b6e", "#5a4438"],
 ];
 
 function hash(s: string) {
@@ -74,29 +75,23 @@ export function keyword(prompt: string): string {
   return (words.sort((a, b) => b.length - a.length)[0] ?? "scene").toUpperCase();
 }
 
+/** A flat storyboard frame: a horizon, a sun and the shot's main word. Stands in for a picture nobody has made yet. */
 export function sceneCardSvg(prompt: string, index: number, width: number, height: number): string {
   const h = hash(prompt + index);
-  const [bg, c1, c2] = PALETTES[h % PALETTES.length];
+  const [sky, sun, far, near] = PALETTES[h % PALETTES.length];
   const rnd = (k: number) => ((h >>> (k * 3)) % 1000) / 1000;
-  const blobs = [0, 1, 2, 3]
-    .map((k) => {
-      const cx = (0.15 + 0.7 * rnd(k)) * width;
-      const cy = (0.15 + 0.7 * rnd(k + 4)) * height;
-      const r = (0.25 + 0.25 * rnd(k + 2)) * Math.min(width, height);
-      return `<circle cx="${cx.toFixed(0)}" cy="${cy.toFixed(0)}" r="${r.toFixed(0)}" fill="${k % 2 ? c1 : c2}" fill-opacity="0.75"/>`;
-    })
-    .join("");
+  const n = (v: number) => v.toFixed(0);
+  const ground = (y: number, rise: number, fill: string) =>
+    `<path d="M0 ${n(height * (y + rise))} Q${n(width * (0.3 + 0.4 * rnd(2)))} ${n(height * (y - rise))} ${n(width)} ${n(height * (y + rise * 0.4))} V${height} H0 Z" fill="${fill}"/>`;
   const word = keyword(prompt);
-  const fs = Math.min((width * 0.86) / Math.max(4, word.length * 0.8), height * 0.2);
+  const fs = Math.min((width * 0.8) / Math.max(5, word.length * 0.72), height * 0.09);
+  const r = Math.min(width, height) * (0.13 + 0.08 * rnd(1));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bg}"/><stop offset="1" stop-color="${c1}" stop-opacity="0.55"/></linearGradient>
-    <filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${(Math.min(width, height) * 0.09).toFixed(0)}"/></filter>
-  </defs>
-  <rect width="100%" height="100%" fill="${bg}"/>
-  <rect width="100%" height="100%" fill="url(#g)"/>
-  <g filter="url(#b)">${blobs}</g>
-  <text x="50%" y="${(height * 0.5 + fs * 0.35).toFixed(0)}" text-anchor="middle" font-family="Arial" font-weight="900" font-size="${fs.toFixed(0)}" fill="#FFFFFF" fill-opacity="0.16" letter-spacing="${(fs * 0.04).toFixed(1)}">${word.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>
+  <rect width="100%" height="100%" fill="${sky}"/>
+  <circle cx="${n(width * (0.22 + 0.56 * rnd(3)))}" cy="${n(height * (0.3 + 0.12 * rnd(4)))}" r="${n(r)}" fill="${sun}"/>
+  ${ground(0.56, 0.05, far)}
+  ${ground(0.68, -0.04, near)}
+  <text x="50%" y="${n(height * 0.63 + fs * 0.35)}" text-anchor="middle" font-family="Arial" font-weight="700" font-size="${n(fs)}" fill="#ffffff" fill-opacity="0.9">${word.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>
 </svg>`;
 }
 

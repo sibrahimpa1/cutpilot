@@ -102,7 +102,7 @@ export function heuristicSelect(
       assetId: c.s.assetId,
       start: c.s.start,
       end: c.s.end,
-      reason: `Heuristic score ${c.score.toFixed(1)}: ${c.s.text.slice(0, 80)}`,
+      reason: `Score ${c.score.toFixed(1)}`,
     })),
   };
 }

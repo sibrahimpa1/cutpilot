@@ -1,6 +1,6 @@
 import { clipDuration, clipStarts, timelineDuration, type RevisionOp, type Timeline } from "../types";
 import { placeCutaways, sourceKey } from "./anchors";
-import { captionLayout, chunkWords, timelineWords, titleLayout } from "./captions";
+import { captionLayout, chunkWords, speechBreaks, timelineWords, titleLayout } from "./captions";
 
 /*
  * Delivery checks. `checkTimeline` reads the edit and runs while you work; `checkFile` judges what
@@ -70,7 +70,7 @@ export function checkTimeline(t: Timeline): Finding[] {
     }
   });
 
-  const chunks = chunkWords(timelineWords(t), t.captions.style);
+  const chunks = chunkWords(timelineWords(t), t.captions.style, speechBreaks(t));
   for (const c of chunks) {
     const text = c.words.map((w) => w.text).join(" ");
     const cps = text.length / Math.max(0.05, c.end - c.start);

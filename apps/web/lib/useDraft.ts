@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Draft } from "@cutpilot/core";
-import { applyOps, prepareTimeline, type EditContext, type RevisionOp, type Timeline } from "@cutpilot/core/edit";
-import { ApiError, post } from "@/lib/client";
+import { applyOps, prepareTimeline, type EditContext, type RevisionOp, type Timeline, type Word } from "@cutpilot/core/edit";
+import { api, ApiError, post } from "@/lib/client";
 import type { ProjectState } from "./types";
 
 export type DraftApi = {
@@ -47,7 +47,18 @@ export function useDraft(state: ProjectState | null, say: (message: string) => v
     if (state?.draft && !waiting.current && JSON.stringify(state.draft) !== JSON.stringify(latest.current)) adopt(state.draft);
   }, [state, adopt]);
 
-  const ctx = useMemo<EditContext>(() => ({ assets: Object.fromEntries((state?.assets ?? []).map((a) => [a.id, { kind: a.kind, path: a.path, duration: a.duration }])) }), [state?.assets]);
+  // What was said in the recordings. It only changes when one is transcribed, so it is not part of the poll.
+  const [words, setWords] = useState<Record<string, Word[]>>({});
+  const heard = (state?.assets ?? []).filter((a) => a.transcript).map((a) => `${a.id}:${a.transcript!.words}`).join();
+  useEffect(() => {
+    let on = true;
+    if (heard) api<Record<string, Word[]>>(`/api/projects/${id}/transcript`).then((w) => on && setWords(w), (e) => say(e.message));
+    return () => void (on = false);
+  }, [id, heard, say]);
+
+  const files = JSON.stringify((state?.assets ?? []).map((a) => [a.id, { kind: a.kind, path: a.path, duration: a.duration }]));
+  const brief = state?.project.brief;
+  const ctx = useMemo<EditContext>(() => ({ brief, assets: Object.fromEntries((JSON.parse(files) as [string, { kind: "video" | "audio" | "image"; path: string; duration: number | null }][]).map(([k, a]) => [k, { ...a, words: words[k] }])) }), [files, words, brief]);
 
   const send = useCallback(
     (body: () => object) => {

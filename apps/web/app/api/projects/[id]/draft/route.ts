@@ -7,7 +7,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 const Rev = z.number().int().min(0);
 const Body = z.union([
-  z.object({ rev: Rev, ops: z.array(RevisionOp).min(1).max(200), label: z.string().trim().min(1).max(200).optional() }),
+  z.object({ rev: Rev, ops: z.array(RevisionOp).min(1).max(1000), label: z.string().trim().min(1).max(200).optional() }),
   z.object({ rev: Rev, history: z.union([z.literal("undo"), z.literal("redo"), z.number().int().min(0)]) }),
   z.object({ rev: Rev, version: z.string().max(80) }),
 ]);

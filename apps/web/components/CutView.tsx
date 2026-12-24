@@ -7,6 +7,7 @@ import { post } from "@/lib/client";
 import { Playhead } from "@/lib/playhead";
 import type { ProjectState } from "@/lib/types";
 import type { DraftApi } from "@/lib/useDraft";
+import { FitPane } from "./FitPane";
 import { Changes, Checks, Media, Transcript } from "./Dock";
 import { Inspector } from "./Inspector";
 import { Timeline, type Selection } from "./Timeline";
@@ -21,6 +22,8 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
   const [dragged, setDragged] = useState<Edit | null>(null);
   const [preview, setPreview] = useState<{ id: string; timeline: Edit; rev: number } | null>(null);
   const [safe, setSafe] = useState(false);
+  const [fitting, setFitting] = useState(false);
+  const dock = useRef<HTMLElement>(null);
   const base = d.timeline;
   // A preview belongs to the revision it was made on.
   const previewing = preview && preview.rev === d.draft.rev ? preview : null;
@@ -33,6 +36,12 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
     const there = selection.kind === "clip" ? base.clips : selection.kind === "title" ? base.titles : (base.cutaways ?? []);
     if (!there.some((x) => x.id === selection.id)) setSelection(null);
   }, [base, selection]);
+
+  // An edit that got shorter must not leave the playhead behind its end.
+  const total = timelineDuration(shown);
+  useEffect(() => {
+    if (playhead.time > total) playhead.seek(total);
+  }, [playhead, total]);
 
   const split = () => {
     const at = clipAt(base, playhead.time);
@@ -89,6 +98,7 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
     }
     if (mod && k === "z") e.shiftKey ? d.canRedo && d.history("redo") : d.canUndo && d.history("undo");
     else if (mod || e.altKey) return;
+    else if (k === "escape" && fitting) setFitting(false);
     else if (k === " ") {
       if (ownSpace) return;
       if (!playhead.playing && playhead.time > total - 0.1) playhead.seek(0);
@@ -129,6 +139,11 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
     }
   }
 
+  const fit = () => {
+    setPreview(null);
+    setFitting(!fitting);
+    if (!fitting && dock.current && matchMedia("(max-width: 760px)").matches) requestAnimationFrame(() => dock.current?.scrollIntoView({ block: "start" }));
+  };
   const serious = findings.filter((f) => f.level !== "note").length;
   const tab = (id: Pane, label: string, n?: number, narrow?: boolean) => (
     <button key={id} role="tab" id={`tab-${id}`} aria-selected={pane === id} aria-controls="pane" tabIndex={pane === id ? 0 : -1} className={narrow ? "only-narrow" : ""} onClick={() => setPane(id)}>
@@ -138,7 +153,8 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
   const inspector = <Inspector state={state} d={d} selection={selection} onSelect={setSelection} onSplit={split} onRemove={remove} onTitle={addTitle} />;
   return (
     <div className="cutroom">
-      <section className="card dock" aria-label="Edit panels">
+      <section className="card dock" aria-label="Edit panels" ref={dock}>
+        {fitting ? <FitPane d={d} onClose={() => setFitting(false)} onPreview={(timeline) => setPreview(timeline && { id: "fit", timeline, rev: d.draft.rev })} /> : <>
         <div className="tabs"><div className="seg" role="tablist" aria-label="Edit panels" onKeyDown={(e) => {
           if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
           const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.offsetParent);
@@ -160,9 +176,10 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
           {pane === "checks" && <Checks findings={findings} d={d} playhead={playhead} aspect={base.aspect} />}
           {pane === "details" && <div className="body">{inspector}</div>}
         </div>
+        </>}
       </section>
       <section className="card view" aria-label="Viewer">
-        <Viewer timeline={shown} playhead={playhead} safe={safe} note={previewing ? "Preview of suggested changes" : null} />
+        <Viewer timeline={shown} playhead={playhead} safe={safe} note={previewing ? (previewing.id === "fit" ? "Preview" : "Preview of suggested changes") : null} />
         <Transport timeline={shown} playhead={playhead}>
           <button className="btn sm bare" aria-pressed={safe} aria-label="Safe area" title="Safe area" onClick={() => setSafe(!safe)}><Scan size={16} aria-hidden /><span className="word">Safe area</span></button>
         </Transport>
@@ -182,6 +199,8 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
         readOnly={!!previewing}
         onSplit={split}
         onRemove={remove}
+        onFit={fit}
+        fitting={fitting}
       />
     </div>
   );

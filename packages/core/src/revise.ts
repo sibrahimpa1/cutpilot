@@ -1,4 +1,5 @@
 import { anchorTime, clipAt, isPieceOf, sourceKey } from "./edit/anchors";
+import { fitToLength } from "./edit/fit";
 import { shiftCrop } from "./edit/frame";
 import { clipDuration, timelineDuration, type Clip, type RevisionOp, type Timeline, type Title, type Word } from "./types";
 
@@ -9,6 +10,8 @@ export type ApplyResult = { timeline: Timeline; notes: string[]; needsReframe: b
 
 /** What applyOps may know about the project's media. Without it, clips can only get shorter. */
 export type EditContext = {
+  /** What the video is for. Decides which sentences matter most. */
+  brief?: string;
   assets?: Record<string, { kind: "video" | "audio" | "image"; path: string; duration: number | null; words?: Word[] }>;
 };
 
@@ -358,28 +361,16 @@ export function applyOps(input: Timeline, ops: RevisionOp[], ctx: EditContext = 
         t.transition = { type: op.type, duration: op.duration };
         break;
       case "target_duration": {
-        const target = op.seconds;
-        // 1) Drop whole clips from the end while that still leaves at least ~90% of the target.
-        while (t.clips.length > 1 && timelineDuration(t) - clipDuration(t.clips[t.clips.length - 1]) >= target * 0.9 && timelineDuration(t) > target * 1.05) {
-          t.clips.pop();
+        const { ops: steps } = fitToLength(t, op.seconds, ctx);
+        const had = timelineDuration(t);
+        if (steps.length) {
+          const fitted = applyOps(t, steps, ctx);
+          Object.assign(t, fitted.timeline);
+          needsReframe ||= fitted.needsReframe;
         }
-        // 2) Then shave tails proportionally, snapping to the end of a spoken word.
-        let over = timelineDuration(t) - target;
-        if (over > 0.2) {
-          const total = timelineDuration(t);
-          for (const c of t.clips) {
-            const cut = (clipDuration(c) / total) * over;
-            let nout = c.out - cut;
-            const lastWord = [...(c.words ?? [])].reverse().find((w) => w.end <= nout && w.end > c.in);
-            if (lastWord && nout - lastWord.end < 1.5) nout = lastWord.end + 0.1;
-            if (nout - c.in >= MIN_CLIP) {
-              c.out = Math.min(c.out, nout);
-              c.words = wordsIn(c, c.in, c.out);
-            }
-          }
-        }
-        over = timelineDuration(t) - target;
-        if (over > target * 0.1) notes.push(`target_duration: got to ${timelineDuration(t).toFixed(1)}s (asked for ${target}s).`);
+        const got = timelineDuration(t);
+        if (!steps.length && Math.abs(had - op.seconds) <= op.seconds * 0.1) notes.push(`The edit already lasts ${had.toFixed(1)} s.`);
+        else if (Math.abs(got - op.seconds) > op.seconds * 0.1) notes.push(`${got.toFixed(1)} s is as close to ${op.seconds} s as whole sentences get.`);
         break;
       }
     }
@@ -449,6 +440,6 @@ export function describeOp(op: RevisionOp): string {
     case "set_transition":
       return op.type === "cut" ? "Hard cuts" : `Crossfades of ${op.duration} s`;
     case "target_duration":
-      return `Shortened to ~${op.seconds}s`;
+      return `Fitted to ${op.seconds} s`;
   }
 }

@@ -23,7 +23,7 @@ export class StaleDraftError extends UserError {
 }
 
 export function editContext(projectId: string): EditContext {
-  return { assets: Object.fromEntries(listAssets(projectId).map((a) => [a.id, { kind: a.kind, path: a.path, duration: a.duration, words: a.transcript?.words }])) };
+  return { brief: getProject(projectId)?.brief, assets: Object.fromEntries(listAssets(projectId).map((a) => [a.id, { kind: a.kind, path: a.path, duration: a.duration, words: a.transcript?.words }])) };
 }
 
 /** The working edit, started from the latest version the first time. null until something was rendered. */

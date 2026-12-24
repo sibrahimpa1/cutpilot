@@ -165,6 +165,25 @@ dialog[open] { animation: rise 0.18s ease-out; }
 .dock .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .dock .body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
 .dock .foot { border-top: 1px solid var(--line); padding: 12px; }
+.dial { padding: 12px 14px 14px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
+.dial p { display: flex; align-items: baseline; gap: 8px; }
+.dial b { font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -0.03em; }
+.dial .seg { display: flex; }
+.dial .seg button { min-height: 32px; flex: 1; }
+.reach { position: relative; padding-bottom: 6px; }
+.reach i { position: absolute; bottom: 0; width: 2px; height: 6px; margin-left: -1px; border-radius: 2px; background: var(--muted); }
+.lines { display: grid; align-content: start; gap: 2px; }
+.dock .lines { padding: 8px; }
+.lines button { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 40px; padding: 8px; border-radius: 12px; text-align: left; font-size: 14px; line-height: 20px; transition: background 0.15s, color 0.15s; }
+.lines button:hover { background: rgb(255 255 255 / 0.05); }
+.lines .meta { line-height: 20px; }
+.lines .sign { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 7px; background: rgb(255 255 255 / 0.08); color: #c3cad8; }
+.lines .out, .lines .spare { color: var(--muted); }
+.lines .out .grow { text-decoration: line-through; text-decoration-color: var(--bad); }
+.lines .out .sign { background: var(--bad-soft); color: var(--bad); }
+.lines .spare .sign { background: none; color: var(--muted); }
+.lines .back { background: color-mix(in oklab, var(--a1) 20%, transparent); }
+.lines .back .sign { background: var(--a1); color: #fff; }
 .only-narrow { display: none !important; }
 .info { grid-area: info; }
 .cutroom > .info { overflow: auto; padding: 18px; }
@@ -344,7 +363,11 @@ td.num, th.num { text-align: right; padding-right: 0; }
   .transport .keys { justify-content: center; }
   .transport .keys .btn { width: 36px; }
   .transport .end .word { display: none; }
-  .tools .btn { padding: 0 8px; }
+  .tools { padding: 8px; gap: 2px; }
+  .tools .word { display: none; }
+  .tools .btn { flex: none; width: 40px; padding: 0; }
+  .cutroom > .dock:has(.fit) { overflow: clip; scroll-margin-top: 10px; }
+  .fit .foot { position: sticky; bottom: calc(max(8px, env(safe-area-inset-bottom)) + 78px); background: var(--card); }
   .lanes { grid-template-columns: 44px minmax(0, 1fr); }
   .heads span { display: none; }
   .heads div { padding-left: 14px; }

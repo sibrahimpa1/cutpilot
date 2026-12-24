@@ -1,6 +1,6 @@
 "use client";
 
-import { Film, Image as ImageIcon, Magnet, Minus, Music, Plus, Redo2, Scissors, Trash2, Type, Undo2 } from "lucide-react";
+import { Film, Image as ImageIcon, Magnet, Minus, Music, Plus, Redo2, Scissors, Timer, Trash2, Type, Undo2 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { anchorTime, applyOps, clipAt, clipDuration, clipStarts, placeCutaways, timelineDuration, type Clip, type EditContext, type Finding, type RevisionOp, type Timeline as Edit } from "@cutpilot/core/edit";
 import { fileUrl, peaksUrl, tc, thumbUrl } from "@/lib/client";
@@ -62,6 +62,8 @@ export function Timeline(props: {
   readOnly?: boolean;
   onSplit: () => void;
   onRemove: () => void;
+  onFit: () => void;
+  fitting: boolean;
 }) {
   const { playhead, selection, ctx } = props;
   const [zoom, setZoom] = useState<number | null>(null);
@@ -215,10 +217,11 @@ export function Timeline(props: {
       <div className="tools">
         <button className="btn sm bare icon" aria-label="Undo" title="Undo (Cmd or Ctrl Z)" disabled={!props.onUndo} onClick={props.onUndo}><Undo2 size={17} /></button>
         <button className="btn sm bare icon" aria-label="Redo" title="Redo (Shift Cmd or Ctrl Z)" disabled={!props.onRedo} onClick={props.onRedo}><Redo2 size={17} /></button>
-        <button className="btn sm bare" title="Split at the playhead (S)" disabled={props.readOnly} onClick={props.onSplit}><Scissors size={17} /> Split</button>
-        <button className="btn sm bare" title="Remove and close the gap (Delete)" disabled={props.readOnly || !picked} onClick={props.onRemove}><Trash2 size={17} /> Remove</button>
+        <button className="btn sm bare" aria-label="Split" title="Split at the playhead (S)" disabled={props.readOnly} onClick={props.onSplit}><Scissors size={17} /><span className="word">Split</span></button>
+        <button className="btn sm bare" aria-label="Remove" title="Remove and close the gap (Delete)" disabled={props.readOnly || !picked} onClick={props.onRemove}><Trash2 size={17} /><span className="word">Remove</span></button>
+        <button className="btn sm bare" aria-label="Length" title="Fit to a length" aria-pressed={props.fitting} onClick={props.onFit}><Timer size={17} /><span className="word">Length</span></button>
         <span style={{ flex: 1 }} />
-        <button className="btn sm bare" aria-pressed={snapOn} title="Snap to words, cuts and the playhead (N)" onClick={() => setSnapOn(!snapOn)}><Magnet size={17} /> Snap</button>
+        <button className="btn sm bare" aria-label="Snap" aria-pressed={snapOn} title="Snap to words, cuts and the playhead (N)" onClick={() => setSnapOn(!snapOn)}><Magnet size={17} /><span className="word">Snap</span></button>
         <button className="btn sm bare icon" aria-label="Zoom out" disabled={px <= fit} onClick={() => setZoom(px / 1.6)}><Minus size={17} /></button>
         <button className="btn sm bare icon" aria-label="Zoom in" disabled={px >= 400} onClick={() => setZoom(Math.min(400, px * 1.6))}><Plus size={17} /></button>
       </div>

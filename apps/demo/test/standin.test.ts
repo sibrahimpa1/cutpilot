@@ -8,7 +8,9 @@ import * as proposalRoute from "../../web/app/api/projects/[id]/proposals/[pid]/
 import * as proposalsRoute from "../../web/app/api/projects/[id]/proposals/route";
 import * as projectsRoute from "../../web/app/api/projects/route";
 import * as stateRoute from "../../web/app/api/projects/[id]/state/route";
+import * as transcriptRoute from "../../web/app/api/projects/[id]/transcript/route";
 import * as projectRoute from "../../web/app/api/projects/[id]/route";
+import { fitToLength, timelineDuration } from "@cutpilot/core/edit";
 import data from "../snapshot/data.json";
 import { createStandIn, type Snapshot } from "../src/standin";
 
@@ -44,6 +46,7 @@ const routes: [RegExp, any][] = [
   [/^\/api\/projects\/(\w+)\/draft$/, draftRoute],
   [/^\/api\/projects\/(\w+)\/proposals$/, proposalsRoute],
   [/^\/api\/projects\/(\w+)\/proposals\/(\w+)$/, proposalRoute],
+  [/^\/api\/projects\/(\w+)\/transcript$/, transcriptRoute],
   [/^\/api\/projects\/(\w+)$/, projectRoute],
   [/^\/api\/projects$/, projectsRoute],
 ];
@@ -161,6 +164,23 @@ describe("the demo answers like the server", () => {
     await both("POST", (g) => `/proposals/${g((s) => s.proposals[0].id)}`, (g) => ({ action: "apply", rev: g((s) => s.draft.rev) }));
     const old = demo.request("POST", `/api/projects/${P}/proposals/${body.proposal.id}`, { action: "dismiss" });
     expect(old).toMatchObject({ status: 409, body: { error: "This suggestion was already handled." } });
+  });
+
+  it("fits the edit to a length, shorter and longer", async () => {
+    const { body: words } = await both("GET", "/transcript", () => undefined);
+    const assets = Object.fromEntries(own.state.assets.map((a) => [a.id, { kind: a.kind, path: a.path, duration: a.duration, words: words[a.id] }]));
+    for (const seconds of [15, 45, 9]) {
+      const ops = (g: Get) => {
+        const s = g((x) => x);
+        // Paths differ between the two, so each side gets its own.
+        const of = Object.fromEntries(s.assets.map((a: any) => [a.id, { ...assets[a.id], path: a.path }]));
+        return fitToLength(s.draft.timeline, seconds, { brief: s.project.brief, assets: of }).ops;
+      };
+      const { body } = await both("POST", "/draft", (g) => ({ rev: g((s) => s.draft.rev), ops: ops(g), label: `Fitted to ${seconds} s` }));
+      expect(Math.abs(timelineDuration(body.timeline) - seconds)).toBeLessThan(3);
+      expect(body.timeline.clips.at(-1).words.map((w: any) => w.text).join(" ")).toContain("try this for one month.");
+    }
+    await both("POST", "/proposals", () => ({ instruction: "make it 40 seconds" }));
   });
 
   it("renames the project, and lists it the same", async () => {

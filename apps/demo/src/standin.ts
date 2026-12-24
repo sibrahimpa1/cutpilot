@@ -79,7 +79,7 @@ export function createStandIn(snap: Snapshot, store: Store, base = "/") {
     }
   };
 
-  const context = (p: SnapshotProject): EditContext => ({ assets: Object.fromEntries(p.state.assets.map((a) => [a.id, { kind: a.kind, path: a.path, duration: a.duration, words: p.words[a.id] }])) });
+  const context = (p: SnapshotProject): EditContext => ({ brief: p.state.project.brief, assets: Object.fromEntries(p.state.assets.map((a) => [a.id, { kind: a.kind, path: a.path, duration: a.duration, words: p.words[a.id] }])) });
   const draftOf = (s: Saved): Draft => ({ rev: s.rev, pos: s.pos, timeline: s.steps.find((x) => x.n === s.pos)!.timeline, steps: s.steps.map(({ timeline, ...x }) => x) });
   const log = (s: Saved, projectId: string, e: { actor: "user" | "ai"; tool: string; action: string; detail: string; durationMs: number | null }) => {
     s.events = [...s.events, { ...e, id: (s.events.at(-1)?.id ?? 0) + 1, projectId, ts: Date.now() } as Saved["events"][number]].slice(-300);
@@ -217,6 +217,7 @@ export function createStandIn(snap: Snapshot, store: Store, base = "/") {
     if (method === "GET") {
       if (tail === "state") return ok(state(p, s));
       if (tail === "draft") return ok(draftOf(s));
+      if (tail === "transcript") return ok(p.words);
       if (tail === "budget") return ok(p.budget);
     }
     const write = (body: unknown, status = 200) => {

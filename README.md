@@ -12,12 +12,15 @@ A video editor for spoken footage. It makes a first cut from a brief, you change
 
 - **Cut.** Tracks for titles, cutaways, clips and music. Trim, split, move and remove with snapping to words; everything after a cut moves up, and titles and cutaways stay on the words they belong to. The viewer plays the edit from the source files, so there is no render to wait for.
 - **Edit the transcript.** Select words and cut them, or correct a caption without touching the sound.
+- **Fit to a length.** Drag from 25 seconds down to 15 or up to 45 and the edit follows live, in the viewer and on the timeline. Whole sentences go, weakest first, or come back from the recording in the order they were said. The opening and the ending stay, a sentence that leans on the one before it never stands alone, and you can hold or drop any line yourself.
 - **Ask for a change.** A request becomes a list of separate changes. Preview them, accept some, dismiss the rest. If the edit has moved on since, each item says whether it still applies.
 - **Undo and history.** Every change is a step you can go back to, on the server, so it survives a reload. Two people editing at once get a clear refusal instead of a lost change.
 - **Compare.** Two versions wiped against each other on the same spoken moment, even when one is shorter.
 - **Check.** Before export: jump cuts, captions too fast to read or outside the safe area, clashing titles. After export, measured on the file: loudness, true peak, black or silent stretches, picture and sound length. Most findings come with a fix.
 - **Export.** Several formats at once in a queue you can cancel and retry. The same edit in the same format is not rendered twice.
 - **Spending cap.** Each project has a cap for paid media calls. The estimate per shot is shown first, the cap is checked before every call, and a shot already paid for is reused.
+
+![Dragging the length to 45 seconds: five unused sentences come back between the opening and the ending](docs/screenshots/length.png)
 
 | Compare | Export |
 | --- | --- |
@@ -100,6 +103,7 @@ apps/mcp        MCP server
 
 - The rules used without a planning key understand common requests only.
 - Paid services are tested against stand-in responses, not live ones. Prices behind the estimates are approximate, and planning calls are not counted in the cap.
+- Fitting to a length scores sentences by simple rules: words from the brief, strong openings, length. It does not understand the argument, so read the result. Without a transcript it can only shorten or drop shots.
 - Framing follows movement, not faces. With several people in shot, set the framing by hand.
 - One worker runs one job at a time, so a request typed during a render waits for it.
 - The viewer needs a format your browser can decode. Others still export.

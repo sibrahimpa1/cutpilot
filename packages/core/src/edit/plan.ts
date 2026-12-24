@@ -1,6 +1,7 @@
 import { applyOps, clock, cutRange, describeOp, findPhrase, phraseRange, type EditContext } from "../revise";
-import { clipDuration, clipStarts, type Clip, type RevisionOp, type Timeline } from "../types";
+import { clipDuration, clipStarts, timelineDuration, type Clip, type RevisionOp, type Timeline } from "../types";
 import { isPieceOf } from "./anchors";
+import { fitToLength } from "./fit";
 
 /** One change somebody can accept or leave. Its operations name clips by id, not by position. */
 export type PlanItem = {
@@ -20,6 +21,8 @@ const spoken = (c: Clip, from: number, to: number) =>
     .filter((w) => w.start >= from - 0.05 && w.end <= to + 0.05)
     .map((w) => w.text.trim())
     .join(" ");
+
+const short = (s: string) => (s.split(" ").length > 7 ? `${s.split(" ").slice(0, 6).join(" ").replace(/[.,;:]+$/, "")}…` : s);
 
 /**
  * Turn a plan written against positions ("remove clip 3") into separate items written against ids.
@@ -84,12 +87,21 @@ export function bindPlan(base: Timeline, ops: RevisionOp[], ctx: EditContext = {
         }
         break;
       case "target_duration": {
-        const next = applyOps(t, [op], ctx).timeline;
-        const gone = t.clips.filter((c) => !next.clips.some((x) => x.id === c.id));
-        for (const c of gone) push(`Remove ${name(c)}, ${clipDuration(c).toFixed(1)} s`, remove(c), c);
-        for (const c of next.clips) {
-          const was = t.clips.find((x) => x.id === c.id)!;
-          if (was.out - c.out > 0.05) push(`Shorten ${name(c)} by ${(was.out - c.out).toFixed(1)} s`, trim(was, was.in, c.out), c);
+        const fit = fitToLength(t, op.seconds, ctx);
+        for (const o of fit.ops) {
+          if (o.op === "insert_range") {
+            const next = t.clips.find((c) => c.id === o.before);
+            for (const p of fit.parts.filter((p) => p.kept && !p.used && p.assetId === o.assetId && p.from >= o.from - 0.01 && p.from < o.to))
+              push(`Bring back "${short(p.text)}", ${p.seconds.toFixed(1)} s`, [{ ...o, from: p.from, to: p.to }], undefined, next ? position(next, next.in) : timelineDuration(base));
+          } else if (o.op === "trim_to") {
+            const c = t.clips.find((x) => x.id === o.id)!;
+            push(`Shorten ${name(c)} by ${(c.out - o.out).toFixed(1)} s`, trim(c, c.in, o.out), c);
+          } else if (o.op === "delete_clips") {
+            for (const c of t.clips.filter((x) => o.ids.includes(x.id))) push(`Remove ${name(c)}, ${clipDuration(c).toFixed(1)} s`, remove(c), c);
+          } else if (o.op === "cut_range") {
+            const c = t.clips.find((x) => x.id === o.clip)!;
+            push(`Cut "${short(spoken(c, o.from, o.to))}", ${(o.to - o.from).toFixed(1)} s`, [cut(c, o.from, o.to)], c, position(c, o.from));
+          }
         }
         break;
       }

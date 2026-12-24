@@ -5,5 +5,6 @@ export * from "./anchors";
 export * from "./captions";
 export * from "./checks";
 export * from "./compare";
+export * from "./fit";
 export * from "./frame";
 export * from "./plan";

@@ -206,7 +206,7 @@ server.registerTool(
   {
     title: "Revise video",
     description:
-      "Describe a change in plain words (e.g. 'remove the second clip', 'make a vertical 9:16 version', 'replace \"gonna\" with \"going to\" in the captions', 'cut it to 30 seconds'). Claude plans the edit operations, then a new version is rendered.",
+      "Describe a change in plain words (e.g. 'remove the second clip', 'make a vertical 9:16 version', 'replace \"gonna\" with \"going to\" in the captions', 'make it 30 seconds'). Claude plans the edit operations, then a new version is rendered.",
     inputSchema: { projectId: z.string(), instruction: z.string(), baseVersion: z.number().int().optional() },
   },
   async ({ projectId, instruction, baseVersion }) => {
@@ -221,7 +221,7 @@ server.registerTool(
   {
     title: "Apply exact edit operations",
     description:
-      "Apply explicit operations without AI planning. ops items: {op:'remove_clip',index} | {op:'move_clip',index,to} | {op:'trim_clip',index,head,tail} | {op:'remove_phrase',text} | {op:'set_aspect',aspect} | {op:'replace_caption_text',find,replace} | {op:'set_caption_style',style} | {op:'set_title',text} | {op:'remove_titles'} | {op:'set_music_volume',volume} | {op:'remove_music'} | {op:'target_duration',seconds}. Indexes are 0-based.",
+      "Apply explicit operations without AI planning. ops items: {op:'remove_clip',index} | {op:'move_clip',index,to} | {op:'trim_clip',index,head,tail} | {op:'remove_phrase',text} | {op:'set_aspect',aspect} | {op:'replace_caption_text',find,replace} | {op:'set_caption_style',style} | {op:'set_title',text} | {op:'remove_titles'} | {op:'set_music_volume',volume} | {op:'remove_music'} | {op:'target_duration',seconds} (fits the edit to a length, shorter or longer, by whole sentences). Indexes are 0-based.",
     inputSchema: { projectId: z.string(), ops: z.array(z.record(z.string(), z.unknown())), baseVersion: z.number().int().optional() },
   },
   async ({ projectId, ops, baseVersion }) => {

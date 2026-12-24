@@ -5,7 +5,7 @@
   "description": "AI video workflow: edit real footage from a brief, or generate a video from an idea. Claude plans, FFmpeg renders real MP4s.",
   "type": "module",
   "license": "MIT",
-  "author": "Senka Ibrahimpa\u0161i\u0107 <sibrahimpa1@gmail.com>",
+  "author": "Senka Ibrahimpašić <sibrahimpa1@gmail.com>",
   "packageManager": "pnpm@9.15.0",
   "engines": {
     "node": ">=22.13"
@@ -35,6 +35,10 @@
       "esbuild",
       "sharp",
       "unrs-resolver"
-    ]
+    ],
+    "overrides": {
+      "cross-spawn@<7.1.1": "^7.1.1",
+      "hono@<4.13.26": "^4.13.26"
+    }
   }
 }

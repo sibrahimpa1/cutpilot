@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createProject, listProjects, Mode } from "@cutpilot/core";
+import { createProject, listProjects, listProposals, listRenders, Mode } from "@cutpilot/core";
 import { body, fileUrl, handle, ok } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +15,8 @@ export async function GET() {
         mode: p.mode,
         brief: p.brief,
         updatedAt: p.updatedAt,
+        versions: listRenders(p.id).length,
+        suggestions: listProposals(p.id).filter((x) => x.status === "open").length,
         latest: p.latestRender
           ? {
               version: p.latestRender.version,

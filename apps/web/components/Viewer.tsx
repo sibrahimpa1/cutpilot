@@ -220,9 +220,9 @@ export function Viewer({ timeline: t, playhead, safe, note }: { timeline: Timeli
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img ref={cap} alt="" className="over" style={{ zIndex: 3, display: "none" }} />
         {safe && <div className="safe" style={{ zIndex: 4, inset: t.aspect === "9:16" ? "8% 6% 18%" : "5%" }} />}
-        {note && <div className="tag" style={{ zIndex: 4, left: 8 }}>{note}</div>}
+        {note && <div className="tag" style={{ zIndex: 4, left: 10 }}>{note}</div>}
       </div>
-      {broken && <p className="tag bad" style={{ zIndex: 5, top: "auto", bottom: 8 }}>This browser cannot play one of the source files. Exports are not affected.</p>}
+      {broken && <p className="tag bad" style={{ zIndex: 5, top: "auto", bottom: 10 }}>This browser cannot play one of the source files. Exports are not affected.</p>}
       <audio ref={voice} preload="auto" />
       <audio ref={music} preload="auto" loop />
     </div>
@@ -237,14 +237,15 @@ export function Transport({ timeline, playhead, children }: { timeline: Timeline
   const jump = (dir: 1 | -1) => playhead.seek(dir > 0 ? (cuts.find((c) => c > playhead.time + 0.02) ?? total) : (cuts.filter((c) => c < playhead.time - 0.05).pop() ?? 0));
   return (
     <div className="transport">
-      <button className="btn bare icon" aria-label="Previous cut" title="Previous cut (Up)" onClick={() => jump(-1)}><SkipBack size={16} /></button>
-      <button className="btn bare icon" aria-label="One frame back" title="One frame back (Left)" onClick={() => playhead.seek(playhead.time - 1 / 30)}><StepBack size={16} /></button>
-      <button className="btn icon" aria-label={playing ? "Pause" : "Play"} title="Play or pause (Space)" onClick={() => (!playing && playhead.time > total - 0.1 && playhead.seek(0), playhead.play())}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
-      <button className="btn bare icon" aria-label="One frame forward" title="One frame forward (Right)" onClick={() => playhead.seek(Math.min(total, playhead.time + 1 / 30))}><StepForward size={16} /></button>
-      <button className="btn bare icon" aria-label="Next cut" title="Next cut (Down)" onClick={() => jump(1)}><SkipForward size={16} /></button>
-      <span className="clock" style={{ marginLeft: 8 }}>{time} <span className="dim">/ {tc(total)}</span></span>
-      <span style={{ flex: 1 }} />
-      {children}
+      <span className="clock">{time} <span className="dim">/ {tc(total)}</span></span>
+      <div className="keys">
+        <button className="btn sm bare icon" aria-label="Previous cut" title="Previous cut (Up)" onClick={() => jump(-1)}><SkipBack size={17} /></button>
+        <button className="btn sm bare icon" aria-label="One frame back" title="One frame back (Left)" onClick={() => playhead.seek(playhead.time - 1 / 30)}><StepBack size={17} /></button>
+        <button className="play" aria-label={playing ? "Pause" : "Play"} title="Play or pause (Space)" onClick={() => (!playing && playhead.time > total - 0.1 && playhead.seek(0), playhead.play())}>{playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}</button>
+        <button className="btn sm bare icon" aria-label="One frame forward" title="One frame forward (Right)" onClick={() => playhead.seek(Math.min(total, playhead.time + 1 / 30))}><StepForward size={17} /></button>
+        <button className="btn sm bare icon" aria-label="Next cut" title="Next cut (Down)" onClick={() => jump(1)}><SkipForward size={17} /></button>
+      </div>
+      <div className="end">{children}</div>
     </div>
   );
 }

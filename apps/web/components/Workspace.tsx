@@ -1,18 +1,20 @@
 "use client";
 
+import { timelineDuration, type Aspect } from "@cutpilot/core/edit";
+import { Check, Clapperboard, Download, LayoutGrid, ScrollText, SquareSplitHorizontal, TriangleAlert, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, DEMO, post, resetDemo } from "@/lib/client";
+import { api, DEMO, fmtDur, post } from "@/lib/client";
 import type { ProjectState } from "@/lib/types";
 import { useDraft } from "@/lib/useDraft";
 import { CompareView } from "./CompareView";
 import { CutView } from "./CutView";
 import { ExportView } from "./ExportView";
 import { LogView } from "./LogView";
-import { Mark } from "./Mark";
+import { Empty, Seg, Shell } from "./Shell";
 import { StepsView } from "./StepsView";
 
-const TABS = [["cut", "Cut"], ["workflow", "Steps"], ["compare", "Compare"], ["export", "Export"], ["log", "Log"]] as const;
+const TABS = [["cut", "Editor", Clapperboard], ["workflow", "Steps", Workflow], ["compare", "Compare", SquareSplitHorizontal], ["export", "Export", Download], ["log", "Log", ScrollText]] as const;
 type Tab = (typeof TABS)[number][0];
 
 export function Workspace({ id }: { id: string }) {
@@ -80,52 +82,63 @@ export function Workspace({ id }: { id: string }) {
     }
   }, [state, say]);
 
-  if (!state) return <main className="page" role="status">{error ? <><p className="bad">{error}</p><Link className="link" href="/">All projects</Link></> : <span className="dim">Opening project</span>}</main>;
+  if (!state)
+    return (
+      <Shell label="Project" nav={[{ href: "/", label: "Projects", icon: LayoutGrid }]}>
+        <div className="card" role="status">{error ? <Empty icon={TriangleAlert}><p className="bad">{error}</p><Link className="btn" href="/">All projects</Link></Empty> : <Empty icon={Clapperboard}><p>Opening project</p></Empty>}</div>
+      </Shell>
+    );
   const view: Tab = tab ?? (state.draft ? "cut" : "workflow");
-  const empty = <div className="page"><p>There is no cut yet. <button className="link" onClick={() => go("workflow")}>Run the steps</button></p></div>;
+  const empty = <div className="card"><Empty icon={Clapperboard}><p>There is no cut yet.</p><button className="btn go" onClick={() => go("workflow")}>Run the steps</button></Empty></div>;
+  const t = d?.timeline;
+  const ready = t && state.renders.find((r) => r.id === state.current[t.aspect]);
   return (
-    <div className="room">
-      <header className="bar">
-        <div className="row side">
-          <Link href="/" className="mark" aria-label="All projects" title="All projects"><Mark /></Link>
-          <Name id={id} name={state.project.name} onSaved={refresh} say={say} />
+    <Shell
+      label="Project"
+      demo={DEMO || state.assets.some((a) => a.name === "interview.mp4")}
+      nav={[{ href: "/", label: "Projects", icon: LayoutGrid }, ...TABS.map(([t, label, icon]) => ({ href: `?tab=${t}`, label, icon, current: view === t, onClick: () => go(t), count: t === "cut" ? state.proposals.length : 0 }))]}
+    >
+      <header className="head">
+        <div className="title">
+          <h1><Name id={id} name={state.project.name} onSaved={refresh} say={say} /></h1>
+          <p className="row small dim">
+            {t ? <span className="num">{t.clips.length} clips, {fmtDur(timelineDuration(t))}</span> : <span>Not cut yet</span>}
+            {t && (ready ? <span className="badge good"><Check size={13} aria-hidden />Same as v{ready.version}</span> : <span className="badge warn">Not exported</span>)}
+          </p>
         </div>
-        <nav aria-label="Project">
-          {TABS.map(([t, label]) => (
-            <a key={t} href={`?tab=${t}`} aria-current={view === t ? "page" : undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(t); }}>{label}</a>
-          ))}
-        </nav>
-        <div className="row side end">
         {active ? (
-          <div className="job" role="status">
-            <span className="cut">{active.status === "queued" ? (state.worker ? "Waiting" : "No worker is running") : active.message}</span>
-            <progress value={active.progress} aria-label="Progress" />
-            <button className="link" onClick={() => post(`/api/jobs/${active.id}/cancel`).then(refresh, (e) => say(e.message))}>Cancel</button>
+          <div className="row small" role="status">
+            <span className="cut" style={{ maxWidth: 180 }}>{active.status === "queued" ? (state.worker ? "Waiting" : "No worker is running") : active.message}</span>
+            <progress value={active.progress} aria-label="Progress" style={{ width: 90 }} />
+            <button className="btn sm" onClick={() => post(`/api/jobs/${active.id}/cancel`).then(refresh, (e) => say(e.message))}>Cancel</button>
           </div>
-        ) : error ? <span className="small bad" role="alert">{error}</span> : null}
-        <Demo state={state} />
-        </div>
+        ) : error ? <span className="badge bad" role="alert">{error}</span> : null}
+        {view === "cut" && d && t && (
+          <>
+            <Seg<Aspect> label="Format" value={t.aspect} options={ASPECTS} onChange={(aspect) => d.edit([{ op: "set_aspect", aspect }])} />
+            <button className="btn go" onClick={() => go("export")}><Download size={17} aria-hidden />Export</button>
+          </>
+        )}
+        {view === "export" && state.renders.length > 1 && <button className="btn" onClick={() => go("compare")}><SquareSplitHorizontal size={17} aria-hidden />Compare</button>}
       </header>
       {view === "cut" && (d ? <CutView state={state} d={d} say={say} refresh={refresh} /> : empty)}
       {view === "workflow" && <StepsView state={state} step={step} onStep={(n) => go("workflow", n)} say={say} refresh={refresh} />}
-      {view === "compare" && (state.renders.length ? <CompareView state={state} d={d} onOpen={(r) => (d?.openVersion(r), go("cut"))} /> : empty)}
-      {view === "export" && (d ? <ExportView state={state} d={d} say={say} refresh={refresh} onCompare={() => go("compare")} onOpen={(r) => (d.openVersion(r), go("cut"))} /> : empty)}
+      {view === "compare" && (state.renders.length > 1 ? <CompareView state={state} d={d} onOpen={(r) => (d?.openVersion(r), go("cut"))} /> : state.renders.length || d ? <div className="card"><Empty icon={SquareSplitHorizontal}><p>Two versions are needed to compare.</p><button className="btn go" onClick={() => go("export")}>Export</button></Empty></div> : empty)}
+      {view === "export" && (d ? <ExportView state={state} d={d} say={say} refresh={refresh} onOpen={(r) => (d.openVersion(r), go("cut"))} /> : empty)}
       {view === "log" && <LogView state={state} />}
       {toast && <div className="toast" role="status">{toast}</div>}
-    </div>
+    </Shell>
   );
 }
 
-function Demo({ state }: { state: ProjectState }) {
-  if (!DEMO && !state.assets.some((a) => a.name === "interview.mp4")) return null;
-  return <>{DEMO && <button className="chip link" onClick={resetDemo}>Reset</button>}<a className="chip link" href="https://github.com/sibrahimpa1/cutpilot" target="_blank" rel="noreferrer" title="Source on GitHub">Demo data</a></>;
-}
+const shape = (w: number, h: number) => <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden><rect x={7 - w / 2} y={7 - h / 2} width={w} height={h} rx="1.8" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>;
+const ASPECTS: [Aspect, React.ReactNode][] = [["16:9", <>{shape(12, 7.5)}16:9</>], ["9:16", <>{shape(7.5, 12)}9:16</>], ["1:1", <>{shape(10, 10)}1:1</>]];
 
 function Name({ id, name, onSaved, say }: { id: string; name: string; onSaved: () => void; say: (m: string) => void }) {
   const [v, setV] = useState(name);
   useEffect(() => setV(name), [name]);
   return (
-    <input className="name cut" aria-label="Project name" value={v} maxLength={120} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+    <input aria-label="Project name" value={v} maxLength={120} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
       onBlur={() => (v.trim() && v !== name ? api(`/api/projects/${id}`, { method: "PATCH", json: { name: v.trim() } }).then(onSaved, (e) => say(e.message)) : setV(name))} />
   );
 }

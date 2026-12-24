@@ -1,8 +1,4 @@
-import "@fontsource/ibm-plex-sans/latin-400.css";
-import "@fontsource/ibm-plex-sans/latin-500.css";
-import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@/app/globals.css";
-import "./demo.css";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import Home from "@/app/page";

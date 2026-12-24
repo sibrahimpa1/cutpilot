@@ -6,6 +6,7 @@ import { requestHash } from "../../../packages/core/src/workflow/engine";
 import * as draftRoute from "../../web/app/api/projects/[id]/draft/route";
 import * as proposalRoute from "../../web/app/api/projects/[id]/proposals/[pid]/route";
 import * as proposalsRoute from "../../web/app/api/projects/[id]/proposals/route";
+import * as projectsRoute from "../../web/app/api/projects/route";
 import * as stateRoute from "../../web/app/api/projects/[id]/state/route";
 import * as projectRoute from "../../web/app/api/projects/[id]/route";
 import data from "../snapshot/data.json";
@@ -44,10 +45,11 @@ const routes: [RegExp, any][] = [
   [/^\/api\/projects\/(\w+)\/proposals$/, proposalsRoute],
   [/^\/api\/projects\/(\w+)\/proposals\/(\w+)$/, proposalRoute],
   [/^\/api\/projects\/(\w+)$/, projectRoute],
+  [/^\/api\/projects$/, projectsRoute],
 ];
 async function server(method: string, url: string, json?: unknown) {
   const [m, mod] = routes.map(([re, mod]) => [re.exec(url), mod] as const).find(([m]) => m)!;
-  const res: Response = await mod[method](new Request(`http://localhost${url}`, { method, ...(json === undefined ? {} : { body: JSON.stringify(json) }) }), { params: Promise.resolve({ id: m![1], pid: m![2] }) });
+  const res: Response = await mod[method](new Request(`http://localhost${url}`, { method, ...(json === undefined ? {} : { body: JSON.stringify(json) }) }), { params: Promise.resolve({ id: m![1]!, pid: m![2] }) });
   while (db().prepare("SELECT 1 FROM jobs WHERE status='queued'").get()) await workerLoop({ once: true }); // the demo answers at once
   return { status: res.status, body: await res.json() };
 }
@@ -160,8 +162,11 @@ describe("the demo answers like the server", () => {
     expect(old).toMatchObject({ status: 409, body: { error: "This suggestion was already handled." } });
   });
 
-  it("renames the project", async () => {
+  it("renames the project, and lists it the same", async () => {
     await both("PATCH", "", () => ({ name: "  Fewer meetings " }));
+    await both("POST", "/proposals", () => ({ find: "cleanup" }));
+    const row = ({ body }: any) => (({ latest, ...r }) => ({ ...plain(r), latest: latest && { ...latest, thumb: null } }))(body.find((p: any) => p.id === P));
+    expect(row(demo.request("GET", "/api/projects"))).toEqual(row(await server("GET", "/api/projects")));
   });
 
   it("frames a vertical cut on the speaker, close to where the worker finds them", async () => {

@@ -9,8 +9,8 @@ export default function SignIn() {
   return (
     <main style={{ minHeight: "100dvh", display: "grid", placeItems: "center", padding: 16 }}>
       <form
-        className="form"
-        style={{ width: "100%", maxWidth: 320 }}
+        className="card form"
+        style={{ width: "100%", maxWidth: 380, padding: 32 }}
         onSubmit={async (e) => {
           e.preventDefault();
           const res = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }).catch(() => null);
@@ -18,8 +18,8 @@ export default function SignIn() {
           else setError((await res?.json().catch(() => null))?.error ?? "The server does not answer.");
         }}
       >
-        <h1 className="mark"><Mark /> CutPilot</h1>
-        <label>Access token<input className="field" type="password" autoComplete="current-password" value={token} onChange={(e) => setToken(e.target.value)} aria-invalid={!!error} autoFocus /></label>
+        <div style={{ textAlign: "center" }}><span className="mark"><Mark /></span><h1>CutPilot</h1></div>
+        <label className="set">Access token<input className="field" type="password" autoComplete="current-password" value={token} onChange={(e) => setToken(e.target.value)} aria-invalid={!!error} autoFocus /></label>
         {error && <p role="alert" className="bad small">{error}</p>}
         <button className="btn go" disabled={!token}>Sign in</button>
       </form>

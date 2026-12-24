@@ -210,7 +210,7 @@ export function createStandIn(snap: Snapshot, store: Store, base = "/") {
     if (head === "providers") return ok(snap.providers);
     if (head !== "projects") throw new Refusal("The demo has no server for this.", 501);
     if (!id && method === "GET") {
-      return ok(snap.projects.map((p) => (({ name, updatedAt }) => ({ ...urls(p.row), name, updatedAt }))(load(p))).sort((x, y) => y.updatedAt - x.updatedAt));
+      return ok(snap.projects.map((p) => (({ name, updatedAt, proposals }) => ({ ...urls(p.row), name, updatedAt, suggestions: proposals.slice(0, 20).filter((x) => x.status === "open").length }))(load(p))).sort((x, y) => y.updatedAt - x.updatedAt));
     }
     const p = project(id);
     const s = load(p);

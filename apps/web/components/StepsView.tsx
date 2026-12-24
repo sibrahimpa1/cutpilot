@@ -1,5 +1,6 @@
 "use client";
 
+import { Captions, Check, Clapperboard, Crop, FileText, Film, Image as ImageIcon, Layers, Lightbulb, Mic, Music, Play, SlidersHorizontal, Sparkles, Workflow, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Budget, Estimate, GraphNode, NodeRun } from "@cutpilot/core";
 import { clipDuration, type Mode, type Timeline } from "@cutpilot/core/edit";
@@ -7,6 +8,9 @@ import { api, DEMO, fileUrl, fmtDur, post, tc, thumbUrl, usd } from "@/lib/clien
 import type { ProjectState } from "@/lib/types";
 import { Dropzone } from "./Dock";
 import { Commit, Slide } from "./Inspector";
+import { Chip, Empty, Seg } from "./Shell";
+
+const ICONS: Record<string, LucideIcon> = { source: Film, transcribe: Captions, select_moments: Sparkles, assemble_edit: Layers, reframe: Crop, music: Music, render: Clapperboard, idea: Lightbulb, script: FileText, voiceover: Mic, visuals: ImageIcon, align_captions: Captions, assemble_generated: Layers };
 
 type Spec = { key: string; label: string; type: "number" | "select" | "text" | "area" | "check" | "volume"; options?: [string, string][]; min?: number; max?: number; step?: number };
 const FORMATS: [string, string][] = [["16:9", "16:9 landscape"], ["9:16", "9:16 vertical"], ["1:1", "1:1 square"]];
@@ -39,32 +43,40 @@ export function StepsView({ state, step, onStep, say, refresh }: { state: Projec
   const node = nodes.find((n) => n.id === step) ?? nodes.find((n) => runs[n.id]?.status === "error") ?? nodes[0];
   const patch = (json: object) => api(`/api/projects/${project.id}`, { method: "PATCH", json }).then(refresh, (e) => say(e.message));
   const run = (o: object = {}) => post(`/api/projects/${project.id}/run`, { mode, ...o }).then(refresh, (e) => say(e.message));
+  const mine = runs[node.id];
+  const done = nodes.filter((n) => runs[n.id]?.status === "done").length;
   return (
-    <main className="steps">
-      <div>
-        {!DEMO && <div className="form" style={{ padding: 12, borderBottom: "1px solid var(--line)" }}>
-          <label>Start from
-            <select className="field" value={mode} disabled={busy} onChange={(e) => patch({ mode: e.target.value as Mode })}><option value="edit">Footage</option><option value="generate">An idea</option></select>
-          </label>
-          <button className="btn go" disabled={busy || noFootage} onClick={() => run()}>{busy ? "Running" : "Run"}</button>
-        </div>}
-        <ol>
+    <div className="grid">
+      <section className="card flush" aria-label="Steps">
+        <div className="card-head">
+          <Chip icon={Workflow}>{mode === "edit" ? "From footage" : "From an idea"}</Chip>
+          <span className={`badge ${done === nodes.length ? "good" : ""}`}>{done} of {nodes.length} done</span>
+          {!DEMO && (
+            <div className="row push">
+              <Seg<Mode> label="Start from" value={mode} options={[["edit", "Footage"], ["generate", "An idea"]]} onChange={(m) => !busy && patch({ mode: m })} />
+              <button className="btn go" disabled={busy || noFootage} onClick={() => run()}><Play size={16} aria-hidden />{busy ? "Running" : "Run"}</button>
+            </div>
+          )}
+        </div>
+        <ol className="flow">
           {nodes.map((n) => {
             const r = runs[n.id];
+            const Icon = ICONS[n.type] ?? Layers;
+            const s = r?.status === "done" ? "Done" : r?.status === "running" ? `${Math.round(r.progress * 100)}%` : r?.status === "error" ? "Failed" : r?.status === "queued" ? "Waiting" : "";
             return (
-              <li key={n.id}>
+              <li key={n.id} className={r?.status}>
                 <button className="step" aria-current={n === node ? "step" : undefined} onClick={() => onStep(n.id)}>
-                  <span className={`dot ${r?.status ?? ""}`} />
+                  <span className="coin"><Icon size={20} aria-hidden />{s && <span className={`state ${r!.status}`}>{r!.status === "done" ? <Check size={11} strokeWidth={3.5} aria-hidden /> : r!.status === "error" ? <X size={11} strokeWidth={3.5} aria-hidden /> : null}</span>}</span>
                   <span>{n.label}</span>
-                  <span className="small dim">{r?.status === "running" ? `${Math.round(r.progress * 100)}%` : r?.status === "error" ? "Failed" : r?.status === "queued" ? "Waiting" : r?.status === "done" ? "Done" : ""}</span>
+                  {s && s !== "Done" ? <span className="meta">{s}</span> : <span className="sr">{s}</span>}
                 </button>
               </li>
             );
           })}
         </ol>
-      </div>
-      <Step key={`${mode}${node.id}`} state={state} mode={mode} node={node} run={runs[node.id]} busy={busy} onRun={run} patch={patch} refresh={refresh} />
-    </main>
+      </section>
+      <Step key={`${mode}${node.id}`} state={state} mode={mode} node={node} run={mine} busy={busy} onRun={run} patch={patch} refresh={refresh} />
+    </div>
   );
 }
 
@@ -73,25 +85,23 @@ function Step({ state, mode, node, run, busy, onRun, patch, refresh }: { state: 
   const set = (params: object) => patch({ node: { mode, id: node.id, params } });
   const music: [string, string][] = [["auto", "Automatic"], ["ai", "Composed by a model"], ["generated", "Synthesised"], ["none", "None"], ...state.assets.filter((a) => a.kind === "audio").map((a): [string, string] => [a.id, a.name])];
   const fixed = DEMO || node.type === "source" || node.type === "idea";
+  const specs = SPECS[node.type] ?? [];
+  const settings = specs.length > 0 || node.type === "select_moments" || node.type === "source" || run?.status === "error" || run?.status === "running" || !fixed;
   return (
-    <div>
-      <div className="row" style={{ padding: "12px 16px", borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}>
-        <h1 style={{ flex: 1 }}>{node.label}</h1>
-        {!fixed && <button className="btn" disabled={busy} onClick={() => onRun({ onlyNodeId: node.id })}>Only this step</button>}
-        {!fixed && <button className="btn" disabled={busy} onClick={() => onRun({ fromNodeId: node.id })}>Run from here</button>}
-      </div>
-      <div className="two">
+    <div className={settings ? "grid two" : "grid"}>
+      {settings && <section className="card" aria-label="Settings">
+        <div className="card-head"><Chip icon={SlidersHorizontal}>{node.type === "source" ? "Files" : "Settings"}</Chip></div>
         <fieldset className="form" disabled={DEMO}>
           {run?.status === "error" && <p className="bad" role="alert" style={{ overflowWrap: "anywhere" }}>{run.error}</p>}
           {run?.status === "running" && <div role="status"><p className="small dim" style={{ marginBottom: 4 }}>{run.message}</p><progress value={run.progress} aria-label={node.label} /></div>}
           {node.type === "source" && (
             <Dropzone projectId={state.project.id} onDone={refresh}>
-              <ul className="list" style={{ marginBottom: 12 }}>
+              <ul className="wells" style={{ marginBottom: 12 }}>
                 {state.assets.map((a) => (
                   <li key={a.id}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    {a.kind === "audio" ? <span className="still row small dim" style={{ justifyContent: "center" }}>Audio</span> : <img className="still" alt="" src={a.kind === "video" ? thumbUrl(a.path, 1) : fileUrl(a.path)} />}
-                    <span className="grow small"><span className="cut" style={{ display: "block" }}>{a.name}</span><span className="dim">{a.duration ? fmtDur(a.duration) : ""} {a.width ? `${a.width}×${a.height}` : ""}</span></span>
+                    {a.kind === "audio" ? <span className="still"><Music size={18} aria-hidden /></span> : <img className="still" alt="" src={a.kind === "video" ? thumbUrl(a.path, 1) : fileUrl(a.path)} />}
+                    <span className="grow small"><span className="cut" style={{ display: "block", fontWeight: 600 }}>{a.name}</span><span className="meta num">{a.duration ? fmtDur(a.duration) : ""} {a.width ? `${a.width}×${a.height}` : ""}</span></span>
                   </li>
                 ))}
               </ul>
@@ -107,11 +117,26 @@ function Step({ state, mode, node, run, busy, onRun, patch, refresh }: { state: 
             if (s.type === "number") return <Num key={s.key} spec={s} value={Number(v ?? s.min ?? 0)} onCommit={commit} />;
             return <div key={s.key} className="set">{s.label}<Commit label={s.label} multiline={s.type === "area"} max={4000} value={String(v ?? "")} onCommit={commit} /></div>;
           })}
-          {run?.provider && <p className="small dim">{run.provider === "heuristic" ? "Built-in rules" : run.provider}</p>}
           {node.type === "visuals" && <Cost state={state} patch={patch} />}
+          {!fixed && <div className="row"><button type="button" className="btn grow" disabled={busy} onClick={() => onRun({ onlyNodeId: node.id })}>Only this step</button><button type="button" className="btn grow" disabled={busy} onClick={() => onRun({ fromNodeId: node.id })}>Run from here</button></div>}
         </fieldset>
-        <div style={{ minWidth: 0 }}>{run?.output ? <Output type={node.type} o={run.output} state={state} /> : node.type !== "source" && <p className="dim">Not run yet.</p>}</div>
-      </div>
+      </section>}
+      <section className="card" aria-label="Result">
+        <div className="card-head"><Chip icon={ICONS[node.type] ?? Layers}>{node.label}</Chip>{run?.provider && <span className="badge push">{run.provider === "heuristic" ? "Built-in rules" : run.provider}</span>}</div>
+        {node.type === "source" ? <Footage state={state} /> : run?.output ? <Output type={node.type} o={run.output} state={state} /> : <Empty icon={ICONS[node.type] ?? Layers}><p>Not run yet.</p></Empty>}
+      </section>
+    </div>
+  );
+}
+
+/** The files a cut is made from. */
+function Footage({ state }: { state: ProjectState }) {
+  const video = state.assets.find((a) => a.kind === "video");
+  if (!video) return <Empty icon={Film}><p>No video yet.</p></Empty>;
+  return (
+    <div className="stack">
+      <video className="media" controls src={`${fileUrl(video.path)}#t=1`} style={{ width: "100%", maxHeight: "52vh" }} preload="metadata" />
+      <p className="meta num">{video.name}, {fmtDur(video.duration ?? 0)}, {video.width}×{video.height}</p>
     </div>
   );
 }
@@ -149,8 +174,11 @@ function Cost({ state, patch }: { state: ProjectState; patch: (o: object) => voi
       <label>Spending cap in USD
         <input className="field" inputMode="decimal" value={cap} aria-invalid={!ok} onChange={(e) => setCap(e.target.value)} onBlur={() => ok && n !== state.budget.capUsd && patch({ budgetUsd: n })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
       </label>
-      <p className="small">Spent {usd(state.budget.spentUsd)}{b?.estimate ? `. Next run about ${usd(b.estimate.totalUsd)}` : ""}</p>
-      {over && <p className="small warn">This run would stop at the cap.</p>}
+      <div>
+        <div className="row small" style={{ marginBottom: 6 }}><span className="grow">Spent <b className="num" style={{ fontWeight: 600 }}>{usd(state.budget.spentUsd)}</b></span>{b?.estimate && <span className="dim num">Next run about {usd(b.estimate.totalUsd)}</span>}</div>
+        <div className="gauge"><i style={{ width: `${state.budget.capUsd ? Math.min(100, (state.budget.spentUsd / state.budget.capUsd) * 100) : 0}%` }} /></div>
+      </div>
+      {over && <p><span className="badge warn">This run would stop at the cap</span></p>}
       {b?.estimate && (
         <table>
           <thead><tr><th>Shot</th><th className="num">Length</th><th className="num">Estimate</th></tr></thead>
@@ -165,7 +193,7 @@ function Clips({ t }: { t: Timeline }) {
   let at = 0;
   return (
     <>
-      <p className="small dim">{t.clips.length} clips, {t.aspect}, {{ karaoke: "captions word by word", block: "subtitles", off: "no captions" }[t.captions.style]}</p>
+      <p className="dim" style={{ marginBottom: 8 }}>{t.clips.length} clips, {t.aspect}, {{ karaoke: "captions word by word", block: "subtitles", off: "no captions" }[t.captions.style]}</p>
       <ol className="list">
         {t.clips.map((c) => {
           const start = at;
@@ -174,7 +202,7 @@ function Clips({ t }: { t: Timeline }) {
             <li key={c.id}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="still" alt="" src={c.kind === "video" ? thumbUrl(c.src, c.in + 0.2) : fileUrl(c.src)} />
-              <span className="grow small"><span className="dim">{tc(start)}, {fmtDur(clipDuration(c))}</span><br />{c.words.map((w) => w.text).join(" ") || c.reason}</span>
+              <span className="grow small"><span className="meta num" style={{ display: "block" }}>{tc(start)}, {fmtDur(clipDuration(c))}</span>{c.words.map((w) => w.text).join(" ") || c.reason}</span>
             </li>
           );
         })}
@@ -189,24 +217,24 @@ function Output({ type, o, state }: { type: string; o: any; state: ProjectState 
     case "source":
       return null;
     case "idea":
-      return <p>{o.prompt}</p>;
+      return <p style={{ fontSize: 18, lineHeight: 1.6, maxWidth: "60ch" }}>{o.prompt}</p>;
     case "transcribe":
       return o.transcripts.map((t: any) => (
         <section key={t.assetId}>
-          <h2>{state.assets.find((a) => a.id === t.assetId)?.name}</h2>
-          <p style={{ maxWidth: "70ch" }}>{text(t) || "No speech found."}</p>
+          <h3 style={{ marginBottom: 6 }}>{state.assets.find((a) => a.id === t.assetId)?.name}</h3>
+          <p style={{ maxWidth: "72ch", fontSize: 15, lineHeight: 1.75 }}>{text(t) || "No speech found."}</p>
         </section>
       ));
     case "select_moments":
       return (
         <>
-          <p>Title: {o.hook}</p>
+          <div className="well" style={{ marginBottom: 8 }}><div className="meta">Title</div><div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em" }}>{o.hook}</div></div>
           <ol className="list">
             {o.moments.map((m: any, i: number) => {
               const a = state.assets.find((x) => x.id === m.assetId);
               const said = state.runs.edit.transcribe?.output?.transcripts?.find((t: any) => t.assetId === m.assetId)?.words.filter((w: any) => w.end > m.start && w.start < m.end);
               // eslint-disable-next-line @next/next/no-img-element
-              return <li key={i}>{a && <img className="still" alt="" src={thumbUrl(a.path, m.start + 0.3)} />}<span className="grow small"><span className="dim">{tc(m.start)} to {tc(m.end)}. {m.reason}</span><br />{said && text({ words: said })}</span></li>;
+              return <li key={i}>{a && <img className="still" alt="" src={thumbUrl(a.path, m.start + 0.3)} />}<span className="grow small"><span className="meta num" style={{ display: "block" }}>{tc(m.start)} to {tc(m.end)}. {m.reason}</span>{said && text({ words: said })}</span></li>;
             })}
           </ol>
         </>
@@ -214,7 +242,7 @@ function Output({ type, o, state }: { type: string; o: any; state: ProjectState 
     case "script":
       return (
         <div className="scrollx" role="region" aria-label="Shot list" tabIndex={0}>
-          <h2>{o.title}</h2>
+          <h3 style={{ fontSize: 18 }}>{o.title}</h3>
           <table>
             <thead><tr><th>Shot</th><th>Picture</th><th>Narration</th><th className="num">Length</th></tr></thead>
             <tbody>{o.scenes.map((s: any, i: number) => <tr key={i}><td>{i + 1}</td><td style={{ minWidth: 160 }}>{s.visual}</td><td style={{ minWidth: 160 }}>{s.narration || <span className="dim">None</span>}</td><td className="num">{s.duration} s</td></tr>)}</tbody>
@@ -222,19 +250,24 @@ function Output({ type, o, state }: { type: string; o: any; state: ProjectState 
         </div>
       );
     case "voiceover":
-      return <ol className="list">{o.scenes.map((s: any, i: number) => <li key={i} className="small"><span style={{ width: 88 }}>Shot {i + 1}, {fmtDur(s.duration)}</span>{s.audioUrl ? <audio controls src={s.audioUrl} style={{ height: 32, flex: 1, minWidth: 0 }} /> : <span className="dim">No narration</span>}</li>)}</ol>;
+      return <ol className="list">{o.scenes.map((s: any, i: number) => <li key={i}><span className="coin accent num">{i + 1}</span><span className="meta num" style={{ width: 34 }}>{fmtDur(s.duration)}</span>{s.audioUrl ? <audio controls preload="none" aria-label={`Narration of shot ${i + 1}`} src={s.audioUrl} className="grow" /> : <span className="dim">No narration</span>}</li>)}</ol>;
     case "visuals":
       return (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 8 }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {o.scenes.map((s: any, i: number) => (s.kind === "video" ? <video key={i} controls muted src={s.pathUrl} title={s.credit} style={{ width: "100%" }} /> : <img key={i} src={s.pathUrl} alt={`Shot ${i + 1}`} style={{ width: "100%" }} />))}
-        </div>
+        <ol className="shots">
+          {o.scenes.map((s: any, i: number) => (
+            <li key={i} className="stack" style={{ gap: 6 }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {s.kind === "video" ? <video className="media" controls muted src={s.pathUrl} title={s.credit} style={{ width: "100%" }} /> : <img className="media" src={s.pathUrl} alt={`Shot ${i + 1}`} style={{ width: "100%" }} />}
+              <span className="meta">Shot {i + 1}</span>
+            </li>
+          ))}
+        </ol>
       );
     case "align_captions":
-      return <ol className="list">{o.scenes.map((s: any, i: number) => <li key={i} className="small"><span style={{ width: 56 }}>Shot {i + 1}</span><span className="grow">{text(s) || <span className="dim">No narration</span>}</span></li>)}</ol>;
+      return <ol className="list">{o.scenes.map((s: any, i: number) => <li key={i}><span className="coin accent num">{i + 1}</span><span className="grow">{text(s) || <span className="dim">No narration</span>}</span></li>)}</ol>;
     case "render":
-      return <video controls src={o.pathUrl} poster={o.thumbUrl} style={{ maxWidth: "100%", maxHeight: "60vh" }} />;
+      return <video className="media" controls preload="none" src={o.pathUrl} poster={o.thumbUrl} style={{ maxWidth: "100%", maxHeight: "60vh", margin: "0 auto" }} />;
     default:
-      return o.timeline ? <><>{type === "music" && o.timeline.music && <audio controls src={fileUrl(o.timeline.music.src)} style={{ height: 32, width: "100%", marginBottom: 12 }} />}</><Clips t={o.timeline} /></> : null;
+      return o.timeline ? <><>{type === "music" && o.timeline.music && <audio controls src={fileUrl(o.timeline.music.src)} aria-label="Music" preload="none" style={{ width: "100%", marginBottom: 12 }} />}</><Clips t={o.timeline} /></> : null;
   }
 }

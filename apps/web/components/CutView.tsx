@@ -1,5 +1,6 @@
 "use client";
 
+import { Scan } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checkTimeline, clipAt, clipStarts, placeCutaways, timelineDuration, type RevisionOp, type Timeline as Edit } from "@cutpilot/core/edit";
 import { post } from "@/lib/client";
@@ -131,8 +132,8 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
   const inspector = <Inspector state={state} d={d} selection={selection} onSelect={setSelection} onSplit={split} onRemove={remove} />;
   return (
     <div className="cutroom">
-      <section className="dock" aria-label="Edit panels">
-        <div className="tabs" role="tablist" onKeyDown={(e) => {
+      <section className="card dock" aria-label="Edit panels">
+        <div className="tabs"><div className="seg" role="tablist" aria-label="Edit panels" onKeyDown={(e) => {
           if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
           const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.offsetParent);
           const next = all[(all.indexOf(e.target as HTMLButtonElement) + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
@@ -140,13 +141,13 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
           next.focus();
           e.stopPropagation();
         }}>
-          {tab("transcript", "Transcript")}
+          {tab("transcript", "Text")}
           {tab("media", "Media")}
           {tab("changes", "Changes", proposals)}
           {tab("checks", "Checks", serious)}
-          {tab("details", "Details", 0, true)}
-        </div>
-        <div role="tabpanel" id="pane" aria-labelledby={`tab-${pane}`} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+          {tab("details", "Look", 0, true)}
+        </div></div>
+        <div role="tabpanel" id="pane" className="pane" aria-labelledby={`tab-${pane}`}>
           {pane === "transcript" && <Transcript d={d} playhead={playhead} onCleanup={cleanup} busy={!!dragged} />}
           {pane === "media" && <Media state={state} d={d} playhead={playhead} onChanged={refresh} />}
           {pane === "changes" && <Changes state={state} d={d} playhead={playhead} preview={previewing?.id ?? null} onPreview={(p) => setPreview(p && { ...p, rev: d.draft.rev })} say={say} refresh={refresh} />}
@@ -154,13 +155,13 @@ export function CutView({ state, d, say, refresh }: { state: ProjectState; d: Dr
           {pane === "details" && <div className="body">{inspector}</div>}
         </div>
       </section>
-      <section className="view" aria-label="Viewer">
+      <section className="card view" aria-label="Viewer">
         <Viewer timeline={shown} playhead={playhead} safe={safe} note={previewing ? "Preview of suggested changes" : null} />
         <Transport timeline={shown} playhead={playhead}>
-          <button className="btn bare" aria-pressed={safe} onClick={() => setSafe(!safe)}>Safe area</button>
+          <button className="btn sm bare" aria-pressed={safe} aria-label="Safe area" title="Safe area" onClick={() => setSafe(!safe)}><Scan size={16} aria-hidden /><span className="word">Safe area</span></button>
         </Transport>
       </section>
-      <aside className="info" aria-label="Details">{inspector}</aside>
+      <aside className="card info" aria-label="Details">{inspector}</aside>
       <Timeline
         timeline={previewing?.timeline ?? base}
         ctx={d.ctx}

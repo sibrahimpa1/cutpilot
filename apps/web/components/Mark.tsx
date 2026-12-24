@@ -1,9 +1,9 @@
 /** Two strips meeting at a cut, with the playhead on it. */
-export function Mark({ size = 20 }: { size?: number }) {
+export function Mark({ size = 26 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden>
-      <path d="M1 6h7v8H1zM12 6h7v8h-7z" fill="var(--ink)" />
-      <path d="M10 1v18" stroke="var(--cyan)" strokeWidth="2" />
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+      <path d="M3.5 8.5H9v7H3.5zM15 8.5h5.5v7H15z" fill="currentColor" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+      <path d="M12 4v16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }

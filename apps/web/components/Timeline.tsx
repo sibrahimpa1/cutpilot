@@ -1,6 +1,6 @@
 "use client";
 
-import { Magnet, Minus, Plus, Redo2, Scissors, Trash2, Undo2 } from "lucide-react";
+import { Film, Image as ImageIcon, Magnet, Minus, Music, Plus, Redo2, Scissors, Trash2, Type, Undo2 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { anchorTime, applyOps, clipAt, clipDuration, clipStarts, placeCutaways, timelineDuration, type Clip, type EditContext, type Finding, type RevisionOp, type Timeline as Edit } from "@cutpilot/core/edit";
 import { fileUrl, peaksUrl, tc, thumbUrl } from "@/lib/client";
@@ -8,9 +8,9 @@ import type { Playhead } from "@/lib/playhead";
 
 export type Selection = { kind: "clip" | "cutaway" | "title" | "music"; id: string } | null;
 
-const LANES = { title: 28, over: 28, clip: 100, music: 28 };
+const LANES = { title: 32, over: 32, clip: 108, music: 32 };
 /** Width of one still in the film strip. */
-const FRAME = 92;
+const FRAME = 88;
 const PEAKS_PER_SECOND = 20;
 const peaks = new Map<string, Promise<Uint8Array>>();
 const loadPeaks = (path: string) => {
@@ -27,14 +27,14 @@ const Wave = memo(function Wave({ path, from, to, width }: { path: string; from:
       const g = ref.current?.getContext("2d");
       if (off || !g) return;
       g.clearRect(0, 0, w, 22);
-      g.fillStyle = "rgb(230 232 234 / 0.55)";
-      for (let x = 0; x < w; x += 2) {
+      g.fillStyle = "rgb(103 232 249 / 0.75)";
+      for (let x = 0; x < w; x += 3) {
         const a = Math.floor((from + ((to - from) * x) / w) * PEAKS_PER_SECOND);
-        const b = Math.max(a + 1, Math.floor((from + ((to - from) * (x + 2)) / w) * PEAKS_PER_SECOND));
+        const b = Math.max(a + 1, Math.floor((from + ((to - from) * (x + 3)) / w) * PEAKS_PER_SECOND));
         let v = 0;
         for (let i = a; i < b; i++) v = Math.max(v, p[i] ?? 0);
         const h = Math.max(1, (v / 255) * 21);
-        g.fillRect(x, 22 - h, 1, h);
+        g.fillRect(x, 11 - h / 2, 2, h);
       }
     });
     return () => void (off = true);
@@ -203,23 +203,23 @@ export function Timeline(props: {
   const picked = selection?.kind === "clip" || selection?.kind === "cutaway" || selection?.kind === "title";
 
   return (
-    <section className="time" aria-label="Timeline" onKeyDown={(e) => e.key === "Escape" && drag.current && cancel()}>
+    <section className="card time" aria-label="Timeline" onKeyDown={(e) => e.key === "Escape" && drag.current && cancel()}>
       <div className="tools">
-        <button className="btn bare icon" aria-label="Undo" title="Undo (Cmd or Ctrl Z)" disabled={!props.onUndo} onClick={props.onUndo}><Undo2 size={16} /></button>
-        <button className="btn bare icon" aria-label="Redo" title="Redo (Shift Cmd or Ctrl Z)" disabled={!props.onRedo} onClick={props.onRedo}><Redo2 size={16} /></button>
-        <button className="btn bare" title="Split at the playhead (S)" disabled={props.readOnly} onClick={props.onSplit}><Scissors size={16} /> Split</button>
-        <button className="btn bare" title="Remove and close the gap (Delete)" disabled={props.readOnly || !picked} onClick={props.onRemove}><Trash2 size={16} /> Remove</button>
+        <button className="btn sm bare icon" aria-label="Undo" title="Undo (Cmd or Ctrl Z)" disabled={!props.onUndo} onClick={props.onUndo}><Undo2 size={17} /></button>
+        <button className="btn sm bare icon" aria-label="Redo" title="Redo (Shift Cmd or Ctrl Z)" disabled={!props.onRedo} onClick={props.onRedo}><Redo2 size={17} /></button>
+        <button className="btn sm bare" title="Split at the playhead (S)" disabled={props.readOnly} onClick={props.onSplit}><Scissors size={17} /> Split</button>
+        <button className="btn sm bare" title="Remove and close the gap (Delete)" disabled={props.readOnly || !picked} onClick={props.onRemove}><Trash2 size={17} /> Remove</button>
         <span style={{ flex: 1 }} />
-        <button className="btn bare" aria-pressed={snapOn} title="Snap to words, cuts and the playhead (N)" onClick={() => setSnapOn(!snapOn)}><Magnet size={16} /> Snap</button>
-        <button className="btn bare icon" aria-label="Zoom out" disabled={px <= fit} onClick={() => setZoom(px / 1.6)}><Minus size={16} /></button>
-        <button className="btn bare icon" aria-label="Zoom in" disabled={px >= 400} onClick={() => setZoom(Math.min(400, px * 1.6))}><Plus size={16} /></button>
+        <button className="btn sm bare" aria-pressed={snapOn} title="Snap to words, cuts and the playhead (N)" onClick={() => setSnapOn(!snapOn)}><Magnet size={17} /> Snap</button>
+        <button className="btn sm bare icon" aria-label="Zoom out" disabled={px <= fit} onClick={() => setZoom(px / 1.6)}><Minus size={17} /></button>
+        <button className="btn sm bare icon" aria-label="Zoom in" disabled={px >= 400} onClick={() => setZoom(Math.min(400, px * 1.6))}><Plus size={17} /></button>
       </div>
       <div className="lanes">
         <div className="heads" aria-hidden>
-          <div style={{ height: LANES.title }}>Titles</div>
-          <div style={{ height: LANES.over }}>Cutaways</div>
-          <div style={{ height: LANES.clip }}>Clips</div>
-          <div style={{ height: LANES.music }}>Music</div>
+          <div style={{ height: LANES.title }}><Type size={15} style={{ color: "var(--t-title-edge)" }} /><span>Titles</span></div>
+          <div style={{ height: LANES.over }}><ImageIcon size={15} style={{ color: "var(--t-over-edge)" }} /><span>Cutaways</span></div>
+          <div style={{ height: LANES.clip }}><Film size={15} style={{ color: "var(--t-clip-edge)" }} /><span>Clips</span></div>
+          <div style={{ height: LANES.music }}><Music size={15} style={{ color: "var(--t-music-edge)" }} /><span>Music</span></div>
         </div>
         <div className="scroll" ref={scroll}>
           <div className="strip" style={{ width: total * px + 24 }} {...handlers}>
@@ -241,7 +241,7 @@ export function Timeline(props: {
             </div>
             <div className="lane" style={{ height: LANES.title }}>
               {t.titles.map((x) => (
-                <button key={x.id} className={`item${on("title", x.id!)}`} style={{ left: x.start * px, width: Math.max(12, (x.end - x.start) * px), background: "var(--t-title)" }} aria-label={`Title ${x.text}`} aria-pressed={!!on("title", x.id!)}
+                <button key={x.id} className={`item title${on("title", x.id!)}`} style={{ left: x.start * px, width: Math.max(12, (x.end - x.start) * px) }} aria-label={`Title ${x.text}`} aria-pressed={!!on("title", x.id!)}
                   onPointerDown={(e) => begin(e, { type: "slide", kind: "title", id: x.id!, x: e.clientX, start: x.start, end: x.end, active: false })} onClick={pick({ kind: "title", id: x.id! }, x.start)}>
                   <span className="cap cut">{x.text}</span>
                   {!props.readOnly && <span className="grip r" onPointerDown={(e) => begin(e, { type: "stretch", kind: "title", id: x.id!, x: e.clientX, start: x.start, end: x.end, active: false })} />}
@@ -250,7 +250,7 @@ export function Timeline(props: {
             </div>
             <div className="lane" style={{ height: LANES.over }}>
               {cutaways.map((k) => (
-                <button key={k.id} className={`item${on("cutaway", k.id)}`} style={{ left: k.start * px, width: Math.max(12, (k.end - k.start) * px), background: "var(--t-over)" }} aria-label={`Cutaway at ${tc(k.start)}`} aria-pressed={!!on("cutaway", k.id)}
+                <button key={k.id} className={`item over${on("cutaway", k.id)}`} style={{ left: k.start * px, width: Math.max(12, (k.end - k.start) * px) }} aria-label={`Cutaway at ${tc(k.start)}`} aria-pressed={!!on("cutaway", k.id)}
                   onPointerDown={(e) => begin(e, { type: "slide", kind: "cutaway", id: k.id, x: e.clientX, start: k.start, end: k.end, active: false })} onClick={pick({ kind: "cutaway", id: k.id }, k.start)}>
                   <span className="cap cut">{k.src.split("/").pop()!.replace(/^[0-9a-f]{8}_/, "")}</span>
                   {!props.readOnly && <span className="grip r" onPointerDown={(e) => begin(e, { type: "stretch", kind: "cutaway", id: k.id, x: e.clientX, start: k.start, end: k.end, active: false })} />}
@@ -263,9 +263,9 @@ export function Timeline(props: {
                 const says = c.words.map((x) => x.text).join(" ");
                 const frames = Math.min(24, Math.max(1, Math.ceil(w / FRAME)));
                 return (
-                  <button key={c.id} className={`item${on("clip", c.id)}`} style={{ left: starts[i] * px, width: Math.max(6, w - 1), background: "var(--t-clip)" }} aria-label={`Clip ${i + 1}, ${clipDuration(c).toFixed(1)} seconds. ${says}`} aria-pressed={!!on("clip", c.id)}
+                  <button key={c.id} className={`item clip${on("clip", c.id)}`} style={{ left: starts[i] * px, width: Math.max(6, w - 2) }} aria-label={`Clip ${i + 1}, ${clipDuration(c).toFixed(1)} seconds. ${says}`} aria-pressed={!!on("clip", c.id)}
                     onPointerDown={(e) => begin(e, { type: "move", id: c.id, x: e.clientX, active: false, before: null })} onClick={pick({ kind: "clip", id: c.id }, starts[i])}>
-                    <span className="cap cut">{i + 1} <span className="dim">{says || c.label}</span></span>
+                    <span className="cap cut"><b>{i + 1}</b> <span className="says-it">{says || c.label}</span></span>
                     <span className="film" aria-hidden>
                       {Array.from({ length: frames }, (_, k) => (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -285,14 +285,14 @@ export function Timeline(props: {
             </div>
             <div className="lane" style={{ height: LANES.music }}>
               {t.music && (
-                <button className={`item${on("music", "music")}`} style={{ left: 0, width: total * px, background: "var(--t-music)" }} aria-pressed={!!on("music", "music")} onClick={() => props.onSelect({ kind: "music", id: "music" })}>
+                <button className={`item music${on("music", "music")}`} style={{ left: 0, width: total * px }} aria-pressed={!!on("music", "music")} onClick={() => props.onSelect({ kind: "music", id: "music" })}>
                   <span className="cap cut">Music, {Math.round(t.music.volume * 100)}%{t.music.duck !== false ? ", lower under speech" : ""}</span>
                 </button>
               )}
             </div>
             {mark?.snap != null && <div className="snap" style={{ left: mark.snap * px }} />}
             {mark?.drop != null && <div className="drop" style={{ left: mark.drop * px - 1 }} />}
-            <div className="head" ref={head} />
+            <div className="head-line" ref={head} />
           </div>
         </div>
       </div>
